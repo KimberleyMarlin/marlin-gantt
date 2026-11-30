@@ -3886,6 +3886,9 @@ function openApprovalPreview(evId,opts={}){
   if(sourceEl)sourceEl.textContent=`Playbook: ${templateKey} · chosen from ${sourceLabel}. Each ticket shows why it is proposed; unticked ones were marked not needed on the submission.`;
   document.getElementById('approvalPreviewRows').innerHTML=tickets.map((task,i)=>{
     const dueDate=new Date(startDate);dueDate.setDate(dueDate.getDate()-task.leadDays);
+    // A linked GDR's Final Version date is the real deadline for design work (earliest if several).
+    const gdrFinal=task.kind==='design'?earliestGdrFinalDue(ev):'';
+    if(gdrFinal){const g=new Date(gdrFinal+'T00:00:00');if(!isNaN(g))dueDate.setTime(g.getTime());}
     const defaultOwner=ROLE_EMAILS[task.assignKey]||'';
     return`<div class="form-group full" style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)" data-approval-row="${i}" data-task-title="${escapeAttr(task.title)}" data-task-type="${escapeAttr(task.taskType)}" data-task-priority="${escapeAttr(task.priority)}" data-task-details="${escapeAttr(task.details||'')}">
       <input type="checkbox" ${task.checked?'checked':''} style="flex-shrink:0">
@@ -5517,6 +5520,7 @@ async function loadAll(){
   await resolveDesignRequestsList();
   await loadCampaigns();
   await loadTasks();
+  await loadDesignRequests();
   if(canAccessPanel('personaltasks'))await loadPersonalTasks();
   await loadProjects();
   await loadOfferMechanics();
@@ -14415,12 +14419,18 @@ function pickMyWorkTab(tab){_mwTab=tab;renderMyWork();}
 function activityRef(ev){return ev?.spId?`A-${ev.spId}`:'';}
 // GDRs arrive through Jotform; its submission ID (JotformSubmissionId) is shown as "GDR #…" and is
 // what Luca's artwork reply to the Jotform notification email carries in its subject.
-function gdrRef(ev){return ev?.jotformId?`GDR #${ev.jotformId}`:'';}
+function gdrRef(ev){
+  const nums=[...new Set([ev?.jotformId,...(typeof gdrsForActivity==='function'?gdrsForActivity(ev).map(r=>r.gdrNumber):[])].filter(Boolean))];
+  return nums.length?'GDR '+nums.map(n=>'#'+n).join(', '):'';
+}
 function activityRefHtml(ev){const r=activityRef(ev);const g=gdrRef(ev);return (r?`<span class="tag t-gr" style="font-size:10px;font-variant-numeric:tabular-nums" title="Activity reference — keep [${r}] in email subjects about this activity">${r}</span>`:'')+(g?` <span class="tag t-gr" style="font-size:10px;font-variant-numeric:tabular-nums" title="Jotform submission ID of the Graphic Design Request">${escapeAttr(g)}</span>`:'');}
 function activityFromRef(text){
   const t=String(text||'');
   const a=t.match(/\bA-?(\d{1,7})\b/i);if(a){const ev=EVENTS.find(e=>String(e.spId)===a[1]);if(ev)return ev;}
-  const g=t.match(/(?:GDR\s*#?\s*)?(\d{8,})/i);return g?EVENTS.find(e=>e.jotformId&&e.jotformId===g[1])||null:null;
+  const g=t.match(/(?:GDR\s*#?\s*)?(\d{8,})/i);if(!g)return null;
+  const byCol=EVENTS.find(e=>e.jotformId&&e.jotformId===g[1]);if(byCol)return byCol;
+  const dr=DESIGN_REQUESTS.find(r=>r.gdrNumber===g[1]&&r.activityId);
+  return dr?EVENTS.find(e=>String(e.spId)===dr.activityId)||null:null;
 }
 // Artwork is "received" once final artwork is on the activity: an Artwork File, or a Linked Artwork
 // Folder (which Flow B sets to the Job Folder when it saves a designer's attachments).
@@ -14434,13 +14444,14 @@ function requestArtwork(evId){
   const tickets=jobTicketsForActivity(ev).tickets.filter(t=>DESIGN_TICKET_TYPES.includes(t.category));
   const openTicket=tickets.find(t=>t.status!=='Done')||tickets[0];
   const to=openTicket?.assignedTo||ROLE_EMAILS.designer||'luca@marlingroup.com.au';
-  const due=openTicket?.due||ev.designBriefDue||'';
+  const due=openTicket?.due||earliestGdrFinalDue(ev)||ev.designBriefDue||'';
   const link=window.location.origin+window.location.pathname+'?activity='+encodeURIComponent(ev.spId);
   const strip=v=>String(v||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
   const lines=[
     `Hi ${ticketOwnerName(to)},`,'',
     `Please design the artwork for this activity. Reply to this email with the final artwork attached and keep "[${ref}]" in the subject, so it saves into the activity's folder automatically.`,'',
-    `Activity: ${ev.title}`,`Reference: ${ref}`,gdrRef(ev)?`Jotform request: ${gdrRef(ev)}`:null,`Venue: ${ev.venue||'TBC'}`,
+    `Activity: ${ev.title}`,`Reference: ${ref}`,
+    ...(gdrsForActivity(ev).length?gdrsForActivity(ev).map(r=>`GDR #${r.gdrNumber}: ${r.title}${gdrDeadlinesText(r)?' ('+gdrDeadlinesText(r)+')':''}`):[gdrRef(ev)?`Jotform request: ${gdrRef(ev)}`:null]),`Venue: ${ev.venue||'TBC'}`,
     `Dates: ${ev.start?fmtDate(ev.start):'TBC'}${ev.end&&ev.end!==ev.start?' to '+fmtDate(ev.end):''}`,
     due?`Artwork due: ${fmtDate(due)}`:null,
     (ev.assetsNeeded||[]).length?`Assets needed: ${ev.assetsNeeded.join(', ')}`:null,
@@ -16465,6 +16476,131 @@ async function createDesignRequestsList(btn){
   if(m){m.textContent=failures.length?`Some steps failed: ${failures.join(' · ')}`:'✓ Design Requests list ready.';m.className=failures.length?'form-msg err':'form-msg ok';}
 }
 
+// Design Requests in the OS (GDR PR 2): loading, linking, and showing them on activities.
+let DESIGN_REQUESTS=[];
+async function loadDesignRequests(){
+  if(!isAuthed||isPreviewMode)return DESIGN_REQUESTS;
+  await resolveDesignRequestsList();
+  if(!LIST_IDS.designRequests){DESIGN_REQUESTS=[];return DESIGN_REQUESTS;}
+  try{
+    const token=await getToken();
+    const items=await fetchGraphItems(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${LIST_IDS.designRequests}/items?expand=fields&$top=500`,token);
+    const d=v=>v?String(v).split('T')[0]:'';
+    DESIGN_REQUESTS=items.map(item=>{const f=item.fields||{};return{
+      id:String(item.id),title:f.Title||'',gdrNumber:String(f.GdrNumber||'').trim(),venue:f.Venue||'',venueCode:f.VenueCode||'',
+      requesterName:f.RequesterName||'',requesterEmail:f.RequesterEmail||'',details:f.Details||'',content:f.Content||'',
+      firstDraftDue:d(f.FirstDraftDue),finalVersionDue:d(f.FinalVersionDue),expectedDelivery:d(f.ExpectedDelivery),receivedDate:f.ReceivedDate||item.createdDateTime||'',
+      activityId:f.ActivityLookupId!=null&&f.ActivityLookupId!==''?String(f.ActivityLookupId):'',
+      suggestedActivityId:f.SuggestedActivityLookupId!=null&&f.SuggestedActivityLookupId!==''?String(f.SuggestedActivityLookupId):'',
+      status:f.Status||'New'
+    };});
+  }catch(e){console.warn('Could not load Design Requests:',e);}
+  if(document.getElementById('apprList')?.offsetParent)renderApprovals();
+  refreshActivityDetailIfOpen();
+  return DESIGN_REQUESTS;
+}
+function gdrsForActivity(ev){return ev?DESIGN_REQUESTS.filter(r=>r.activityId&&r.activityId===String(ev.spId)):[];}
+// Earliest Final Version due across an activity's linked GDRs (the design deadline), or ''.
+function earliestGdrFinalDue(ev){return gdrsForActivity(ev).map(r=>r.finalVersionDue).filter(Boolean).sort()[0]||'';}
+function gdrNeedsAction(r){return r.status!=='Closed'&&(!r.activityId||r.status==='New'||r.status==='Suggested');}
+async function patchDesignRequest(r,fields){
+  const token=await getToken(true);
+  const res=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${LIST_IDS.designRequests}/items/${r.id}/fields`,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(fields)});
+  if(!res.ok)throw new Error('HTTP '+res.status+': '+(await res.text()).substring(0,200));
+}
+async function linkDesignRequest(drId,activitySpId){
+  const r=DESIGN_REQUESTS.find(x=>x.id===String(drId));if(!r||!activitySpId)return;
+  if(!canApproveCampaigns()){alert('Only approvers can link design requests.');return;}
+  const ev=EVENTS.find(e=>String(e.spId)===String(activitySpId));
+  try{
+    await patchDesignRequest(r,{ActivityLookupId:Number(activitySpId),Status:'Linked'});
+    r.activityId=String(activitySpId);r.status='Linked';
+    renderApprovals();refreshActivityDetailIfOpen();
+    if(typeof showToast==='function')showToast(`GDR #${r.gdrNumber} linked to "${ev?.title||'A-'+activitySpId}"`);
+  }catch(e){alert('Could not link the design request: '+e.message);}
+}
+// "Keep separate": a new activity at Submissions made from the GDR, then linked to it.
+async function keepDesignRequestSeparate(drId,btn){
+  const r=DESIGN_REQUESTS.find(x=>x.id===String(drId));if(!r)return;
+  if(!canApproveCampaigns()){alert('Only approvers can create activities from design requests.');return;}
+  if(!confirm(`Create a new activity in Submissions for GDR #${r.gdrNumber} "${r.title}" and link it?`))return;
+  if(btn){btn.disabled=true;btn.textContent='Creating…';}
+  const plus14=(()=>{const x=new Date();x.setDate(x.getDate()+14);return toLocalISODate(x);})();
+  const start=r.expectedDelivery||r.finalVersionDue||plus14;
+  const desc=[r.venue?'':`⚠ No venue on the GDR (code ${r.venueCode||'blank'}), so it's filed under All Venues. Set the venue.`,r.details,r.content,
+    `First draft: ${r.firstDraftDue||'—'} · Final version: ${r.finalVersionDue||'—'} · Expected delivery: ${r.expectedDelivery||'—'}`,`GDR #${r.gdrNumber}`,
+    `Submitted by: ${r.requesterName||'Unknown'}${r.requesterEmail?' ('+r.requesterEmail+')':''}`].filter(Boolean).join('\n\n');
+  const fields={Title:r.title||`GDR #${r.gdrNumber}`,Venue:r.venue||'All Venues',ActivityType:'Campaign',Start:start+'T12:00:00Z',End:start+'T12:00:00Z',
+    WorkflowStage:'Intake',Status:'Active',ActivityGroup:'Venue, Brand & Collateral',ActivitySubtype:'Brand Assets',Description:desc,JotformSubmissionId:r.gdrNumber};
+  try{
+    const token=await getToken(true);
+    const url=`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${LIST_IDS.campaigns}/items`;
+    let payload={...fields};let res;
+    // Optional columns (Group/Subtype/Jotform ID) may not exist on every list: drop them and retry.
+    for(const drop of [null,'JotformSubmissionId','ActivitySubtype','ActivityGroup']){
+      if(drop)delete payload[drop];
+      res=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({fields:payload})});
+      if(res.ok)break;
+    }
+    if(!res.ok)throw new Error('HTTP '+res.status+': '+(await res.text()).substring(0,200));
+    const created=await res.json();
+    await patchDesignRequest(r,{ActivityLookupId:Number(created.id),Status:'Linked'});
+    r.activityId=String(created.id);r.status='Linked';
+    await loadCampaigns();renderApprovals();
+    if(typeof showToast==='function')showToast(`Created "${fields.Title}" (A-${created.id}) in Submissions and linked GDR #${r.gdrNumber}`);
+  }catch(e){alert('Could not create the activity: '+e.message);}
+  if(btn){btn.disabled=false;btn.textContent='Keep separate';}
+}
+function gdrPickerToggle(drId){
+  const box=document.getElementById('gdrPick-'+drId);if(!box)return;
+  box.style.display=box.style.display==='none'?'':'none';
+  if(box.style.display!=='none')gdrPickerRefresh(drId);
+}
+function gdrPickerRefresh(drId){
+  const r=DESIGN_REQUESTS.find(x=>x.id===String(drId));const sel=document.getElementById('gdrPickSel-'+drId);if(!r||!sel)return;
+  const dates=[r.firstDraftDue,r.finalVersionDue,r.expectedDelivery].filter(Boolean).sort();
+  // Same picker as Paid media's "link to activity": nearby activities at the venue first, with a filter box.
+  sel.innerHTML=pmLinkOptionsHtml({venue:r.venue||'Unassigned',start:dates[0]||toLocalISODate(new Date()),end:dates[dates.length-1]||toLocalISODate(new Date())},{allDates:!!document.getElementById('gdrPickAll-'+drId)?.checked,query:document.getElementById('gdrPickQ-'+drId)?.value||''});
+}
+function gdrPickerLink(drId){
+  const sel=document.getElementById('gdrPickSel-'+drId);const ev=EVENTS.find(e=>String(e.id)===sel?.value);
+  if(!ev){alert('Choose an activity first.');return;}
+  linkDesignRequest(drId,ev.spId);
+}
+function gdrDeadlinesText(r){return[r.firstDraftDue?'First draft '+fmtDate(r.firstDraftDue):'',r.finalVersionDue?'Final '+fmtDate(r.finalVersionDue):'',r.expectedDelivery?'Delivery '+fmtDate(r.expectedDelivery):''].filter(Boolean).join(' · ');}
+function designRequestCardHtml(r){
+  const sug=r.suggestedActivityId?EVENTS.find(e=>String(e.spId)===r.suggestedActivityId):null;
+  const linked=r.activityId?EVENTS.find(e=>String(e.spId)===r.activityId):null;
+  const canAct=canApproveCampaigns();
+  return`<div class="appr-card">
+    <div class="appr-h"><div>
+      <div style="font-size:14px;font-weight:700;margin-bottom:3px">${escapeAttr(r.title||'Untitled request')} <span class="tag t-gr" style="font-size:10px">GDR #${escapeAttr(r.gdrNumber)}</span> <span class="tag ${r.status==='Suggested'?'t-a':'t-gr'}" style="font-size:10px">${escapeAttr(r.status)}</span></div>
+      <div class="u-meta">${escapeAttr(r.venue||'No venue'+(r.venueCode?' (code '+r.venueCode+')':''))} · ${escapeAttr(r.requesterName||'Unknown requester')}${r.receivedDate?' · received '+fmtShort(String(r.receivedDate).split('T')[0]):''}</div>
+      ${gdrDeadlinesText(r)?`<div class="u-meta">${escapeAttr(gdrDeadlinesText(r))}</div>`:''}
+      ${sug?`<div style="margin-top:6px;font-size:12px">Suggested activity: <a href="#" onclick="event.preventDefault();showPop(${sug.id})" style="color:var(--accent)">${escapeAttr(sug.title)} · ${activityRef(sug)}</a> <span class="u-meta">(${escapeAttr(shortVenue(sug.venue))}, ${fmtShort(sug.start)})</span></div>`:''}
+      ${linked?`<div style="margin-top:6px;font-size:12px">Linked to <a href="#" onclick="event.preventDefault();showPop(${linked.id})" style="color:var(--accent)">${escapeAttr(linked.title)} · ${activityRef(linked)}</a></div>`:''}
+    </div>
+    ${canAct?`<div class="appr-actions">
+      ${sug&&!r.activityId?`<button class="btn btn-p" style="padding:6px 12px;font-size:12px" onclick="linkDesignRequest('${r.id}','${sug.spId}')" title="Accept the suggestion">Link</button>`:''}
+      ${!r.activityId?`<button class="btn btn-s" style="padding:6px 12px;font-size:12px" onclick="keepDesignRequestSeparate('${r.id}',this)" title="Create a new activity for this GDR and link it">Keep separate</button>`:''}
+      <button class="btn btn-s" style="padding:6px 12px;font-size:12px" onclick="gdrPickerToggle('${r.id}')">${r.activityId?'Change link…':'Link to another…'}</button>
+    </div>`:''}</div>
+    ${r.details?`<div class="appr-body" style="white-space:pre-wrap">${escapeAttr(String(r.details).slice(0,400))}${String(r.details).length>400?'…':''}</div>`:''}
+    ${canAct?`<div class="appr-body" id="gdrPick-${r.id}" style="display:none">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <input class="form-input" id="gdrPickQ-${r.id}" placeholder="Filter activities…" style="max-width:200px;font-size:12px" oninput="gdrPickerRefresh('${r.id}')">
+        <label class="u-meta" style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="gdrPickAll-${r.id}" onchange="gdrPickerRefresh('${r.id}')"> All dates</label>
+        <select class="form-select" id="gdrPickSel-${r.id}" style="max-width:320px;font-size:12px"></select>
+        <button class="btn btn-p" style="padding:5px 10px;font-size:12px" onclick="gdrPickerLink('${r.id}')">Link</button>
+      </div></div>`:''}
+  </div>`;
+}
+function designRequestsSectionHtml(ev){
+  const rs=gdrsForActivity(ev);
+  if(!rs.length)return'';
+  return`<div class="pop-section">Design requests (GDRs)</div>`+rs.map(r=>`<div class="task-item" style="padding:6px 0"><div class="task-info"><div class="task-name">GDR #${escapeAttr(r.gdrNumber)} · ${escapeAttr(r.title)}</div><div class="task-meta"><span>${escapeAttr(r.requesterName||'Unknown')}</span>${gdrDeadlinesText(r)?`<span>${escapeAttr(gdrDeadlinesText(r))}</span>`:''}<span class="tag ${r.status==='Artwork received'?'t-g':'t-gr'}" style="font-size:10px">${escapeAttr(r.status)}</span></div></div></div>`).join('');
+}
+
 // One-off clean-up for the five-stage change: activities still stored as In Build or Ready for
 // Live already display as Planning / Review (normaliseStage), but SharePoint keeps the old value
 // until this rewrites it. Shows the counts first; changes nothing until the button is pressed.
@@ -17181,7 +17317,11 @@ function renderApprovals(){
       ${ev.description?`<div class="appr-body">${ev.description}</div>`:''}
     </div>`;
   };
+  const gdrOpen=DESIGN_REQUESTS.filter(gdrNeedsAction).filter(r=>!_apprVenueFilter||r.venue===_apprVenueFilter).sort((a,b)=>String(b.receivedDate).localeCompare(String(a.receivedDate)));
   el.innerHTML=`
+    ${gdrOpen.length?`<div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--text3);margin-bottom:8px;display:flex;align-items:center;gap:8px">Design requests <span style="background:var(--surface2);color:var(--text3);border-radius:var(--radius-sm);padding:1px 7px">${gdrOpen.length}</span></div>
+    <div class="u-meta" style="margin:-4px 0 8px">New and suggested GDRs from Jotform. <strong>Link</strong> accepts the suggested activity, <strong>Keep separate</strong> makes a new activity for it, <strong>Link to another…</strong> picks a different one. Nothing links by itself.</div>
+    ${gdrOpen.map(designRequestCardHtml).join('')}<div style="height:16px"></div>`:''}
     <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--text3);margin-bottom:8px;display:flex;align-items:center;gap:8px">Submissions <span style="background:var(--surface2);color:var(--text3);border-radius:var(--radius-sm);padding:1px 8px;font-weight:600">${intake.length}</span></div>
     ${intake.length?intake.map(card).join(''):'<div class="card"><div class="loading" style="padding:20px">✓ Nothing new to triage</div></div>'}
     <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--text3);margin:20px 0 8px;display:flex;align-items:center;gap:8px">In review <span style="background:var(--surface2);color:var(--text3);border-radius:var(--radius-sm);padding:1px 8px;font-weight:600">${review.length}</span></div>
@@ -19324,6 +19464,7 @@ function renderActivityDetail(id,mode){
 
   // ═══ DESIGN STEP ═══
   h+=jobTicketsSectionHtml(ev);
+  h+=designRequestsSectionHtml(ev);
   h+=`<div class="pop-section" style="display:flex;align-items:center;justify-content:space-between">Design <span style="display:flex;gap:6px;align-items:center">${artworkReceived(ev)?'<span class="tag t-g" style="font-size:10px">Artwork received</span>':''}<button class="tb-btn" style="font-size:11px;padding:3px 9px" onclick="requestArtwork(${ev.id})" title="Opens an email to the designer with the brief and [${activityRef(ev)}] in the subject">✉ Request artwork</button></span></div>`;
   h+=`<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">`;
   h+=`<div class="pop-field"><div class="pop-lbl">Design Status</div>
