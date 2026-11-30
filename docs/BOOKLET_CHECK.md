@@ -1,87 +1,743 @@
-# Booklet check: Venue Activation Booklets vs the OS
+# Booklet check: Venue Activation Booklets → OS, automatically
 
 Updated 30 Nov 2026.
 
-Each venue keeps its own **Venue Activation Booklet** (Excel) in its own SharePoint site. The booklets stay where they are and the venues keep editing them as they do now. The OS **only reads them**. It never writes to, reformats or moves a booklet.
+Each venue keeps its own **Venue Activation Booklet** (Excel) in its own SharePoint site and keeps editing it as it does now. Every hour, a Power Automate flow reads each booklet and checks it against the OS:
 
-## Where it is
+- **On the booklet but not in the OS** → the flow **creates the activity in Submissions** (stage Intake), tagged **From booklet** in the OS. You check it and approve it as usual.
+- **Different from the OS** (price, description, Loaded flag, artwork) → the flow **doesn't change the OS**. It logs the difference in the **Booklet Check** list, and you decide in the OS.
+- **A Loaded activity in the OS but not in the booklet** → logged in Booklet Check, for your information.
+- **Something wrong in the booklet itself** (for example a month header that appears twice) → logged as a booklet note.
+- **Anything new** → you get **one email per booklet**, for example "WBC booklet: 3 new activities added to Submissions, 2 items to review". No email when nothing changed.
 
-**Loaded Rewards → Booklet check** (third tab, next to Campaigns and Venue Offers).
+**The booklets are never changed.** The script only reads them, and the flow never saves, moves or reformats them.
 
-Direct link: the OS address followed by `?panel=loaded&tab=booklets`. The **Copy link** button in the view copies it for you.
+It uses only **standard connectors** (SharePoint, Excel Online (Business) with Office Scripts, and Office 365 Outlook). That means no premium licence, no IT request and no Claude usage. Setup takes about an hour the first time, then about 10 minutes for each extra booklet.
 
-## The booklets it reads
+## Contents
 
-| Venue | Site | File (in Documents) |
+1. [What you need before you start](#1-what-you-need-before-you-start)
+2. [Set up the OS side (2 minutes)](#2-set-up-the-os-side-2-minutes)
+3. [Create the Office Script "BookletToJson"](#3-create-the-office-script-booklettojson)
+4. [Build the flow for WBC](#4-build-the-flow-for-wbc)
+5. [Test it](#5-test-it)
+6. [Copy the flow for the other three booklets](#6-copy-the-flow-for-the-other-three-booklets)
+7. [Using it day to day](#7-using-it-day-to-day)
+8. [Troubleshooting](#8-troubleshooting)
+9. [How it decides (the rules)](#9-how-it-decides-the-rules)
+10. [The script to copy](#10-the-script-to-copy)
+
+## 1. What you need before you start
+
+- [ ] **Your Marlin Microsoft 365 account.** You'll build the flow at **make.powerautomate.com**. A normal business licence is enough.
+- [ ] **Read access to each venue's SharePoint site:** WhitfordsBrewingCo, RavenswoodHotel, TheHotelDarwin and Leftbank. If you can open the booklet in your browser, you have it.
+- [ ] **Edit access to the Marketing site's lists** (Activities and the new Booklet Check list). You have this if you can edit activities in the OS.
+- [ ] **Office Scripts switched on.** It's on by default. To check, open any workbook in Excel on the web: you should see an **Automate** tab. If there's no Automate tab, see [Troubleshooting](#8-troubleshooting).
+- [ ] **The OS address.** In the OS, go to **Loaded Rewards → Booklet check → Copy link**. Paste it somewhere and delete everything from `?` onwards. That's your OS address, for example `https://…/index.html`.
+
+The four booklets:
+
+| Venue (as in the OS) | Site | File (in Documents) |
 |---|---|---|
-| WBC | WhitfordsBrewingCo | Loaded Rewards/WBC Promotions Schedule/Venue Activation Booklet - WBC.xlsx |
-| The Ravenswood | RavenswoodHotel | Loaded Rewards/Ravo Activations Promo Folder/Venue Activation Booklet - Ravenswood Hotel.xlsx |
-| Hotel Darwin | TheHotelDarwin | Loaded Rewards/Venue Activation Booklet - Hotel Darwin.xlsx |
-| The Left Bank | Leftbank | Loaded Rewards/Venue Activation Booklet 2024-25 - The Left Bank.xlsx |
+| Whitfords Brewing Co | WhitfordsBrewingCo | Loaded Rewards → WBC Promotions Schedule → Venue Activation Booklet - WBC.xlsx |
+| The Ravenswood | RavenswoodHotel | Loaded Rewards → Ravo Activations Promo Folder → Venue Activation Booklet - Ravenswood Hotel.xlsx |
+| Hotel Darwin | TheHotelDarwin | Loaded Rewards → Venue Activation Booklet - Hotel Darwin.xlsx |
+| The Left Bank | Leftbank | Loaded Rewards → Venue Activation Booklet 2024-25 - The Left Bank.xlsx |
 
-If a venue moves or renames its booklet, the view says so for that venue. Update the `BOOKLETS` list near the top of the Booklet check code in `index.html`.
+## 2. Set up the OS side (2 minutes)
 
-The person using the view needs **read access** to each venue site's Documents library. Without it, that venue shows "No access" and the others still work.
+1. Open the OS and go to **Admin & Schema**.
+2. Under **Proposed SharePoint columns**, click **Add missing**. Check that **Booklet Key** is in the list it creates on Activities.
+3. Scroll to **Booklet Check list (Venue Activation Booklets)** and click **Create the Booklet Check list**, then **OK**. It should say **✓ Ready** and **✓ Activities has the Booklet Key column**.
 
-## What it does
+## 3. Create the Office Script "BookletToJson"
 
-1. **Reads each booklet with your sign-in** (Microsoft Graph, read-only). It reads the first visible sheet that isn't "DO NOT DELETE", columns A–P only. Some booklets have stray formatting out to column XFC, so the full used range isn't read.
-2. **Understands the layout as the venues use it:**
-   - Finds the **PROMOTION | DESCRIPTION | APP DESCRIPTION | MEMBER PRICE | REGULAR PRICE | ARTWORK** header row wherever it is.
-   - **Month header rows** group the rows below them, in any of the forms the booklets use: `AUGUST`, `August`, `Aug-24`, `Sep 2026`. Months without a year take it from the headers around them, so Left Bank's `AUGUST … JULY, August … December, Jan-26` comes out as Aug 2024 → Dec 2025 → Jan 2026.
-   - Skips the **EXAMPLE** row, empty rows and anything to the right of the six columns.
-   - When PROMOTION is only a category (`Event`, `BOM`, `WOM`, `Winter Special from 18th May`), the **title comes from DESCRIPTION**. Notes to the Loaded team such as "ADD EVENT TO THE APP EARLY/ASAP please …", "ONLY TO BE DISPLAYED TO MEMBERS WHO …", "please upload asap …" and links are left out of the title.
-   - **Prices:** `$10.00` → 10, `125+bf` → 125, `FREE` → 0, `$11.50 / $16.50 / $47` → three prices. `Min spend`, `TBC`, `N/A` and discounts like `$10 off` or `10%` aren't compared.
-   - **Flags problems in the booklet itself,** for example a month header that appears twice (Left Bank has "Sep-26" twice; the second one holds Melbourne Cup).
-3. **Compares with OS activities** at the same venue whose dates overlap the month. Matching uses shared key words in the titles (as the GDR suggestions do), falling back to the booklet's description, so "BOM" + "Beer of the Month - Feral Hop Hog" matches "BOM November: Feral Hop Hog". Each booklet row matches at most one activity per month. Archived and Done activities are left out.
-4. **Shows three groups per venue,** for **this month and next** by default (the month picker shows any single month from a year back to six months ahead):
-   - **In booklet, not in OS.** **Create activity** opens the normal activity form pre-filled with: title, venue, the whole month as dates, type and group (Beer/Wine of the Month, Event, or Promotion / Offer), Loaded Rewards ticked, Long Description (from DESCRIPTION), App Long Description (from APP DESCRIPTION), and the member and regular prices when the booklet has a single price. It also shows the closest OS activity that wasn't similar enough to match, in case it's the same thing under another name.
-   - **Different.** For each matched pair, the fields that differ: member price, regular price, app description, description, Loaded Rewards flag, and artwork (booklet says provided, but the activity has none). **Update OS from booklet** writes that one field to the activity. Nothing changes until you press it, one field at a time. Artwork and multi-price rows have no button, because they need doing by hand.
-   - **In OS, not in booklet.** Loaded Rewards activities at the venue in those months that the booklet doesn't list. This is for information only.
-5. **Shows when each booklet changed:** "Updated <date, time> by <name>", when you checked it, and your previous check. If the booklet changed since then, it's tagged **Changed since your last check**. Your last check is remembered in this browser.
+The script lives in **your** OneDrive, and the flow runs it on each booklet. You create it once.
 
-## Optional: email when a booklet is updated (Power Automate, standard connectors)
+1. Go to **office.com → Excel → Blank workbook**. Use a new blank workbook, **not** a booklet, so nothing touches the venues' files. Name it `Booklet script holder`.
+2. Click the **Automate** tab → **New script**. A code editor opens on the right.
+3. Select everything in the editor (**Ctrl+A**) and delete it.
+4. Copy the whole script from [section 10](#10-the-script-to-copy), from `// BookletToJson` down to the last `}`, and paste it into the editor.
+5. At the top of the editor, click the name **Script 1** and rename it to `BookletToJson`.
+6. Click **Save script**. Don't click **Run**: the script needs the flow's inputs.
 
-This tells you a booklet changed, with a link to the Booklet check. It only reads file properties and never edits the booklet. You need read access to the venue site. Build one flow per venue (about 10 minutes each), or build one and use **Save As** for the others.
+You can close the blank workbook. The script is saved under **OneDrive → Documents → Office Scripts → BookletToJson.osts**.
 
-**A word on noise:** Excel saves as people type (AutoSave), so "on every change" can mean several emails an hour while a venue is editing. Option 2 sends one email a day instead. Pick one.
+## 4. Build the flow for WBC
 
-### Option 1: an email each time it changes
+You build the flow once for WBC, test it, then copy it for the other three venues.
 
-1. Go to **make.powerautomate.com** → **+ Create** → **Automated cloud flow**.
-2. Name it `Booklet updated – WBC`. Search the triggers for **When a file is created or modified (properties only)** (SharePoint) → **Create**.
-3. In the trigger:
-   - **Site Address:** choose the venue site, e.g. `WhitfordsBrewingCo`. If it isn't listed, choose **Enter custom value** and paste `https://marlingroupaus.sharepoint.com/sites/WhitfordsBrewingCo`.
-   - **Library Name:** `Documents`.
-4. Limit it to the booklet: on the trigger, select **… → Settings → Trigger conditions → + Add**, paste this (with the venue's file name), then **Done**:
-   ```
-   @equals(triggerOutputs()?['body/{FilenameWithExtension}'], 'Venue Activation Booklet - WBC.xlsx')
-   ```
-   File names for the others: `Venue Activation Booklet - Ravenswood Hotel.xlsx`, `Venue Activation Booklet - Hotel Darwin.xlsx`, `Venue Activation Booklet 2024-25 - The Left Bank.xlsx`.
-5. To cut AutoSave repeats, still under **Settings**, turn **Concurrency control** on and set **Degree of Parallelism** to `1`. Then add a step: **+ New step → Delay**, Count `30`, Unit `Minute`. A burst of saves then produces one email per 30-minute window, more or less.
-6. **+ New step → Send an email (V2)** (Office 365 Outlook):
-   - **To:** your email.
-   - **Subject:** `WBC booklet updated by ` then, from Dynamic content, **Modified By DisplayName**.
-   - **Body:** `The WBC Venue Activation Booklet was updated by ` **Modified By DisplayName** ` at ` **Modified** `. Open Booklet check: ` then paste the link from **Copy link** in the Booklet check.
-7. **Save.** Don't edit the booklet to test it: wait for the venue's next edit, or test the flow on a copy of the file in your own library first.
-8. Repeat for each venue: **… → Save As**, then change the Site Address, the file name in the trigger condition and the venue name in the email.
+**Names matter.** The expressions below refer to steps by name. Rename each step exactly as shown: click the step's **…** → **Rename**, or click its title in the new designer. A space in a step's name becomes `_` in expressions. For example, "Get activities" is `Get_activities`.
 
-### Option 2: one email a day, only if something changed
+**Expressions:** when a box says *expression*, click in the box, choose **fx** (or the **Expression** tab), paste, then click **Add** or **OK**.
 
-1. **+ Create → Scheduled cloud flow**, name `Booklets changed today`. Set it to repeat every **1 Day** at **7:00 am**, and set the time zone to **(UTC+08:00) Perth**.
-2. For each venue, add **Get file properties** (SharePoint):
-   - **Site Address:** the venue site.
-   - **Library Name:** `Documents`.
-   - **Id:** open the file's folder in the picker and choose the booklet.
-3. Add **Compose** with this expression, adding a similar line per venue (change the step name in each). It lists the venues changed in the last 24 hours:
-   ```
-   concat(if(greater(body('Get_file_properties')?['Modified'], addDays(utcNow(), -1)), concat('WBC (', body('Get_file_properties')?['Editor']?['DisplayName'], ') '), ''))
-   ```
-4. **Condition:** **Outputs** of Compose **is not equal to** (leave the value empty).
-5. **If yes → Send an email (V2)**: subject `Booklets updated: ` + **Outputs**. Body: `Open Booklet check: <link>`.
+### 4.1 The schedule
 
-## Testing done
+1. Go to **make.powerautomate.com → + Create → Scheduled cloud flow**.
+2. **Flow name:** `Booklet → OS check – WBC`. **Starting:** today, **7:05 AM**. **Repeat every:** `1` **Day**. Click **Create**.
+3. Click the **Recurrence** step and fill it in. This runs it every hour from 7am to 7pm, Perth time:
+   - **Time zone:** `(UTC+08:00) Perth`
+   - **At these hours:** select **7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19**
+   - **At these minutes:** `5`
 
-- **Synthetic WBC booklet** (596 rows, same layout): the title cell, the header row from column B, the EXAMPLE row, 28 month headers from Aug-24, mixed prices (`$125+bf`, `$11.50 / $16.50 / $47`, `FREE`, `Min spend`), Yes / not yet / N/A artwork, and stray text in column N. Graph is stubbed and every booklet call is a GET.
-- **The real Left Bank booklet's contents** (read once, without changing it): 160 rows across Nov 2024 – Oct 2026, years correct, and the repeated "Sep-26" flagged. Titles read cleanly ("Beer Club - Feral Brewing Co Thursday 7th August", "Giveaway for the AFL Derby…", "Mother's Day").
-- **Errors:** a missing file and no access each show their own message, and the other venues still load.
+### 4.2 Two settings
+
+4. **+ New step → Initialize variable**. Rename it to `Init FromMonth`.
+   - **Name:** `FromMonth` · **Type:** String
+   - **Value** (*expression*):
+     ```
+     formatDateTime(convertFromUtc(utcNow(),'W. Australia Standard Time'),'yyyy-MM')
+     ```
+   Booklet rows from this month onwards are acted on. Earlier months are read, but nothing is created or logged for them.
+5. **+ New step → Initialize variable**. Rename it to `Init ForceRun`.
+   - **Name:** `ForceRun` · **Type:** Boolean · **Value:** `false`
+   Set it to `true` only while testing (section 5).
+
+### 4.3 Only run when the booklet changed (and once every morning)
+
+6. **+ New step → SharePoint → Get file metadata**. Rename it to `Get booklet info`.
+   - **Site Address:** choose **WhitfordsBrewingCo**. If it isn't listed, choose **Enter custom value** and paste `https://marlingroupaus.sharepoint.com/sites/WhitfordsBrewingCo`.
+   - **File Identifier:** click the folder icon, then go **Shared Documents → Loaded Rewards → WBC Promotions Schedule** and pick **Venue Activation Booklet - WBC.xlsx**.
+7. **+ New step → Condition**. Rename it to `Should it run`.
+   - Left box (*expression*):
+     ```
+     or(variables('ForceRun'), equals(formatDateTime(convertFromUtc(utcNow(),'W. Australia Standard Time'),'HH'),'07'), greater(ticks(outputs('Get_booklet_info')?['body/LastModified']), ticks(addMinutes(utcNow(),-65))))
+     ```
+   - Middle: **is equal to**
+   - Right box (*expression*): `true`
+   - In **If no**: **Add an action → Terminate**, **Status:** Succeeded.
+   - Leave **If yes** empty. Every step below goes **after** the Condition, not inside it: hover under the Condition and click **+**.
+
+   In words: run if you're testing, or it's the 7am run (the daily safety net), or the booklet changed in the last hour.
+
+### 4.4 Read what's in the OS now
+
+8. **+ New step → SharePoint → Get items**. Rename it to `Get activities`.
+   - **Site Address:** the Marketing site (**Marlin Hospitality Marketing**). **List Name:** **Activities**.
+   - Click **Show advanced options**.
+   - **Filter Query** (type it in; the `@{…}` part becomes a token):
+     ```
+     Venue eq 'Whitfords Brewing Co' and End ge '@{variables('FromMonth')}-01T00:00:00Z'
+     ```
+   - **Top Count:** `1000`
+9. **+ New step → SharePoint → Get items**. Rename it to `Get booklet check items`.
+   - **Site Address:** the Marketing site. **List Name:** **Booklet Check**.
+   - **Filter Query:** `Venue eq 'Whitfords Brewing Co'`
+   - **Top Count:** `5000`
+
+### 4.5 Run the script on the booklet
+
+10. **+ New step → Excel Online (Business) → Run script**. Rename it to `Run BookletToJson`.
+    - **Location:** **WhitfordsBrewingCo**. If it isn't listed, choose **Enter custom value** and paste the site address from step 6.
+    - **Document Library:** **Documents**
+    - **File:** browse to the same booklet as step 6.
+    - **Script:** **BookletToJson**. Five boxes appear:
+      - **venue:** `Whitfords Brewing Co` (exactly as the OS writes it)
+      - **osActivitiesJson** (*expression*): `string(outputs('Get_activities')?['body/value'])`
+      - **checkLogJson** (*expression*): `string(outputs('Get_booklet_check_items')?['body/value'])`
+      - **fromMonth** (*expression*): `variables('FromMonth')`
+      - **osLink:** your OS address from section 1, without the `?…` part.
+
+### 4.6 Create the missing activities
+
+11. **+ New step → Apply to each**. Rename it to `Create activities`.
+    - **Select an output** (*expression*): `outputs('Run_BookletToJson')?['body/result/toCreate']`
+    - Inside it, **Add an action → SharePoint → Create item**. Rename it to `Create activity`.
+      - **Site Address:** Marketing site. **List Name:** **Activities**. Then fill in these fields. All are *expressions*. For a choice field (Venue, Activity Type, Group, Subtype, Workflow Stage, Status), open its dropdown, choose **Enter custom value**, then add the expression.
+
+      | Field | Expression (or value) |
+      |---|---|
+      | Title | `items('Create_activities')?['title']` |
+      | Venue | `items('Create_activities')?['venue']` |
+      | Start | `concat(items('Create_activities')?['monthStart'],'T12:00:00Z')` |
+      | End | `concat(items('Create_activities')?['monthEnd'],'T12:00:00Z')` |
+      | Activity Type | `items('Create_activities')?['activityType']` |
+      | Activity Group | `items('Create_activities')?['activityGroup']` |
+      | Activity Subtype | `items('Create_activities')?['activitySubtype']` |
+      | Workflow Stage | `Intake` (type it as a custom value) |
+      | Status | `Active` (custom value) |
+      | Loaded Rewards | **Yes** |
+      | Loaded Base Price (member price) | `if(empty(items('Create_activities')?['memberPriceNumber']),null,float(items('Create_activities')?['memberPriceNumber']))` |
+      | Regular Price | `if(empty(items('Create_activities')?['regularPriceNumber']),null,float(items('Create_activities')?['regularPriceNumber']))` |
+      | Description | `items('Create_activities')?['descriptionWithSource']` |
+      | Long Description | `items('Create_activities')?['description']` |
+      | App Description (App Long Description) | `items('Create_activities')?['appDescription']` |
+      | Booklet Key | `items('Create_activities')?['bookletKey']` |
+
+      Leave every other field empty. The Description ends with the source line, for example "Source: Venue Activation Booklet (WBC, Dec 2026, row 562). Artwork in the Loaded folder: Yes". When the booklet lists several prices (like "$11.50 / $16.50 / $47"), the price fields stay empty and the Description lists the prices instead.
+
+### 4.7 Log differences in Booklet Check
+
+12. **+ New step → Apply to each** (after **Create activities**, not inside it). Rename it to `Log new items`.
+    - **Select an output** (*expression*): `outputs('Run_BookletToJson')?['body/result/logToCreate']`
+    - Inside: **SharePoint → Create item**, Marketing site, list **Booklet Check**:
+
+      | Field | Expression |
+      |---|---|
+      | Title | `items('Log_new_items')?['title']` |
+      | Diff Key | `items('Log_new_items')?['diffKey']` |
+      | Kind | `items('Log_new_items')?['kind']` (custom value) |
+      | Venue | `items('Log_new_items')?['venue']` |
+      | Month | `items('Log_new_items')?['month']` |
+      | Field | `items('Log_new_items')?['field']` |
+      | Booklet Value | `items('Log_new_items')?['bookletValue']` |
+      | OS Value | `items('Log_new_items')?['osValue']` |
+      | Activity ID | `items('Log_new_items')?['activityId']` |
+      | Row Number | `items('Log_new_items')?['rowNumber']` |
+      | Update Column | `items('Log_new_items')?['updateColumn']` |
+      | Update Value | `items('Log_new_items')?['updateValue']` |
+      | Status | `Open` (custom value) |
+
+13. **+ New step → Apply to each**. Rename it to `Update changed items`.
+    - **Select an output** (*expression*): `outputs('Run_BookletToJson')?['body/result/logToUpdate']`
+    - Inside: **SharePoint → Update item**, Marketing site, list **Booklet Check**:
+      - **Id:** `items('Update_changed_items')?['id']`
+      - **Title:** `items('Update_changed_items')?['title']`
+      - **Booklet Value:** `items('Update_changed_items')?['bookletValue']`
+      - **OS Value:** `items('Update_changed_items')?['osValue']`
+      - **Update Value:** `items('Update_changed_items')?['updateValue']`
+      - **Status:** `Open` (custom value). A changed difference you'd resolved comes back for review.
+14. **+ New step → Apply to each**. Rename it to `Resolve old items`.
+    - **Select an output** (*expression*): `outputs('Run_BookletToJson')?['body/result/logToResolve']`
+    - Inside: **SharePoint → Update item**, Marketing site, list **Booklet Check**:
+      - **Id:** `items('Resolve_old_items')?['id']`
+      - **Title:** `items('Resolve_old_items')?['title']`
+      - **Status:** `Resolved` (custom value)
+    These are items that no longer apply: someone fixed the OS or the booklet, or the month has passed.
+
+### 4.8 One summary email
+
+15. **+ New step → Condition**. Rename it to `Anything new`.
+    - Left (*expression*): `outputs('Run_BookletToJson')?['body/result/sendEmail']`
+    - **is equal to** · Right (*expression*): `true`
+    - In **If yes**: **Office 365 Outlook → Send an email (V2)**:
+      - **To:** your email address
+      - **Subject** (*expression*): `outputs('Run_BookletToJson')?['body/result/emailSubject']`
+      - **Body:** click **</>** (code view), then add (*expression*): `outputs('Run_BookletToJson')?['body/result/emailHtml']`
+16. Click **Save**.
+
+## 5. Test it
+
+1. In **Init ForceRun**, change the **Value** to `true`. **Save**.
+2. Click **Test → Manually → Test → Run flow → Done**.
+3. Open the run. Every step should have a green tick. Click **Run BookletToJson → Show raw outputs** and look at:
+   - `rowsRead`: about the number of filled rows in the booklet.
+   - `months`: the months found, oldest first.
+   - `notes`: any problems in the booklet's layout.
+   - `toCreate`, `logToCreate`: what it acted on.
+4. In the OS, check:
+   - **Submissions:** new activities tagged **From booklet**, with the right venue, month and prices.
+   - **Loaded Rewards → Booklet check:** the logged items under **From the booklet flow**.
+5. Check your inbox for the summary email.
+6. **Run the test a second time.** It should create **nothing**, log **nothing new**, and send **no email**. That's the proof it doesn't duplicate.
+7. Set **Init ForceRun** back to `false` and **Save**. From now on it runs on its own.
+
+If the first run would create more than you expect (dozens of activities), stop and check `FromMonth`. It should be this month, for example `2026-11`.
+
+## 6. Copy the flow for the other three booklets
+
+For each venue:
+
+1. Open the WBC flow → **… → Save As**, then name it, for example, `Booklet → OS check – Ravenswood`. Open the copy and **turn it on** (copies start off).
+2. Change these four steps. Nothing else changes.
+
+   | Step | Change |
+   |---|---|
+   | Get booklet info | **Site Address** and **File Identifier** → that venue's site and booklet (table in section 1) |
+   | Get activities | `Venue eq '…'` → the venue's OS name, e.g. `The Ravenswood` |
+   | Get booklet check items | `Venue eq '…'` → the same venue name |
+   | Run BookletToJson | **Location** and **File** → the venue's site and booklet; **venue** → the venue's OS name |
+
+3. Test it as in section 5 (ForceRun `true`, run twice, back to `false`).
+
+The OS names are exactly: `Whitfords Brewing Co`, `The Ravenswood`, `Hotel Darwin`, `The Left Bank`.
+
+### Prefer it to run on every save instead?
+
+You can swap the schedule for **SharePoint → When a file is created or modified (properties only)**. Set it up on the venue site's **Documents** library, with a trigger condition limiting it to the booklet:
+
+```
+@equals(triggerOutputs()?['body/{FilenameWithExtension}'], 'Venue Activation Booklet - WBC.xlsx')
+```
+
+Then turn on **Settings → Concurrency control** with **Degree of Parallelism** `1`, and add a **Delay** of 30 minutes as the first step. This is needed because Excel AutoSave fires on every keystroke pause. In **Should it run**, use just `true`.
+
+The schedule is recommended: it picks up changes within the hour, sends at most one email an hour, and the 7am run is the daily safety net.
+
+## 7. Using it day to day
+
+- **Loaded Rewards → Booklet check** (or the link in the email) shows **From the booklet flow** first:
+  - **Added from booklets, waiting in Submissions:** what the flow created. Approve or edit these as usual in Submissions, where they're tagged **From booklet**.
+  - **Different from the OS:** booklet value and OS value side by side.
+    - **Update OS from booklet** writes that one field to the activity and resolves the item.
+    - **Mark resolved** leaves the OS as it is.
+    - **Already matches** means someone has fixed it since the flow ran, so just mark it resolved.
+  - **In OS, not in booklet:** for information only. Mark resolved, or ask the venue to add it to their booklet.
+  - **Problems in a booklet:** for example "Sep-26 repeats Sep 2026". Tell the venue, then mark resolved.
+- **Check a booklet now (live, read-only)** reads the booklets on the spot, without waiting for the flow. You can use it for any month.
+- **Nothing in the OS changes until you click.** The flow only creates new activities in Submissions and writes to the Booklet Check list.
+
+## 8. Troubleshooting
+
+| What you see | What to do |
+|---|---|
+| No **Automate** tab in Excel on the web, or Run script says Office Scripts are disabled | Office Scripts are switched off for the organisation. They're on by default; a Microsoft 365 admin turns them on in **Admin center → Settings → Org settings → Office Scripts**. |
+| **BookletToJson** isn't in the Script list | The script is saved in the OneDrive of whoever created it. Build the flow with the same account, or create the script again in this account (section 3). |
+| Get booklet info or Run script fails with **403 / Forbidden** | Your account can't read that venue's site. Ask the site owner for read access to its Documents library. |
+| **File not found** | The venue moved or renamed the booklet. Re-pick it in **Get booklet info** and **Run BookletToJson**. |
+| Run script **timed out** | Very rare: the booklets are small. Run it again, then check the booklet hasn't grown thousands of filled rows. The script reads at most 4,000 rows, and only columns A–P. |
+| Create activity fails with **"invalid choice"** or similar | A choice column (Activity Type, Group, Subtype, Workflow Stage, Status) doesn't have that value. In the OS, **Admin & Schema → choice checks** adds missing values. Or edit the column's choices in SharePoint. |
+| Create activity fails on a **price** | Make sure you used the `if(empty(…),null,float(…))` expression, not the raw value. |
+| **Same activity created twice** | Check that the **Booklet Key** field is filled in **Create activity**, and that **Get activities** returns that activity. Its End date must be this month or later. |
+| **An email every hour about the same items** | The log steps aren't saving. Check **Log new items** ran without errors, and that the **Booklet Check** list has the **Diff Key** column. |
+| `notes` says **No PROMOTION header row found** | The venue changed the sheet layout. Nothing was created. Ask them to keep the PROMOTION / DESCRIPTION / APP DESCRIPTION / MEMBER PRICE / REGULAR PRICE / ARTWORK header row. |
+| Rows land in the **wrong month** | Check the booklet's month header rows. A repeated or misspelled header shows up in **Problems in a booklet**. |
+| Did the flow change the booklet? | It shouldn't: the script only reads. To check, open the booklet's **Version history** in SharePoint: the flow's runs should not appear as versions. |
+
+## 9. How it decides (the rules)
+
+The script and the OS's live check use the same rules. `scripts/booklet/test.mjs` runs both on the same workbooks and checks they agree.
+
+- **Sheet:** the first visible sheet that isn't "DO NOT DELETE". Columns **A–P only**: some booklets have stray formatting out to column XFC.
+- **Header row:** the row with **PROMOTION** in it, wherever it is. Columns are found by their headings: PROMOTION, DESCRIPTION, APP DESCRIPTION, MEMBER PRICE, REGULAR PRICE, ARTWORK.
+- **Months:** a row whose only text is a month (`AUGUST`, `August`, `Aug-24`, `Sep 2026`) starts a month. Months without a year take it from the headers around them. For example, Left Bank's `AUGUST … JULY, August … December, Jan-26` reads as Aug 2024 → Dec 2025 → Jan 2026.
+- **Skipped:** the EXAMPLE row, empty rows, rows above the first month, and anything right of the six columns.
+- **Title:** PROMOTION, unless it's only a category (`Event`, `BOM`, `WOM`, `Winter Special from 18th May`). In that case the title is the start of DESCRIPTION, without notes to the Loaded team ("ADD EVENT TO THE APP EARLY/ASAP please", "ONLY TO BE DISPLAYED TO MEMBERS WHO…", "please upload asap") or links. When PROMOTION holds a long note and DESCRIPTION a short name (`XMAS EVE 2026 the event has just been launched, so…` / `Xmas Eve 2026`), the short name is used.
+- **Prices:** `$10.00` → 10, `125+bf` → 125, `FREE` → 0, `$11.50 / $16.50 / $47` → three prices. These aren't compared: `Min spend`, `TBC`, `N/A`, `$10 off` and `10%`.
+- **Artwork:** `Yes…` → Yes, `No` / `not yet` → No, `N/A`.
+- **Booklet Key:** `venue|yyyy-MM|title-in-lowercase-with-dashes`, for example `Whitfords Brewing Co|2026-12|christmas-day-lunch`.
+- **Matching:** an activity at the same venue whose dates overlap the month, with the same Booklet Key or a similar title. "Similar" means most key words are shared: "BOM" + "Beer of the Month - Feral Hop Hog" matches "BOM November: Feral Hop Hog". Each row matches at most one activity per month. Done and archived activities don't count.
+- **Never created twice:** a row isn't created if any OS activity has its Booklet Key, even after the activity is renamed.
+- **Differences:**
+  - member and regular price (when the booklet has one price, or the OS price isn't one of several)
+  - app description and description (when they share less than half their words)
+  - not marked Loaded Rewards
+  - artwork provided but none on the activity (not checked on activities the flow created)
+- **Logged once:** each difference has a Diff Key (`WBC|2026-11|beer-of-the-month-feral-hop-hog|Member price`). The same difference updates its row instead of adding a new one. When the values change it's reopened. When it no longer applies it's resolved automatically.
+- **Email:** only when something was created, newly logged or reopened.
+
+## 10. The script to copy
+
+Copy everything in the box below into the Office Scripts editor (section 3). The same file is in the repository as `scripts/booklet/BookletToJson.ts`.
+
+```typescript
+// BookletToJson — Office Script for the Venue Activation Booklet check (docs/BOOKLET_CHECK.md).
+//
+// READ-ONLY: this script only reads the booklet. It never writes, formats or saves anything in it.
+//
+// Power Automate runs it with Excel Online (Business) → "Run script" and passes:
+//   venue            e.g. "Whitfords Brewing Co" (as written in the OS)
+//   osActivitiesJson the venue's Activities from SharePoint "Get items":  string(outputs('Get_items')?['body/value'])
+//   checkLogJson     the venue's rows from the Booklet Check list:        string(outputs('Get_Booklet_Check_items')?['body/value'])
+//   fromMonth        first month to act on, "yyyy-MM" (earlier months are only read, never created or logged)
+//   osLink           the OS address, for the links in the summary email
+//
+// It returns ready-made lists, so the flow only loops and writes:
+//   toCreate      booklet rows with no matching activity → Create item in Activities (stage Intake)
+//   logToCreate   new differences / FYIs / booklet notes   → Create item in Booklet Check
+//   logToUpdate   known ones whose values changed          → Update item in Booklet Check (reopened)
+//   logToResolve  Open ones that no longer apply           → Update item in Booklet Check (Status Resolved)
+//   sendEmail, emailSubject, emailHtml                      → one summary email, only when something is new
+//
+// The parsing and matching rules are the same as the OS's Booklet check view (index.html, "BOOKLET CHECK");
+// scripts/booklet/test.mjs runs both on the same workbooks and checks they agree.
+
+interface SpChoice { Value?: string; Url?: string; Description?: string; }
+type SpField = string | number | boolean | SpChoice | null;
+interface SpItem { [key: string]: SpField; }
+
+interface BookletRow {
+  venue: string; month: string; monthStart: string; monthEnd: string; rowNumber: number;
+  promotion: string; title: string; description: string; appDescription: string;
+  memberPrice: string; regularPrice: string; artwork: string; artworkProvided: string; bookletKey: string;
+}
+interface OsActivity {
+  id: string; title: string; start: string; end: string; stage: string; status: string; loadedRewards: boolean;
+  loadedBasePrice: number; regularPrice: number; appDescription: string; longDescription: string; description: string;
+  hasArtwork: boolean; bookletKey: string;
+}
+interface Diff { field: string; booklet: string; os: string; updateColumn: string; updateValue: string; why: string; }
+interface CreateItem {
+  bookletKey: string; title: string; venue: string; month: string; monthStart: string; monthEnd: string; rowNumber: number;
+  promotion: string; description: string; appDescription: string; memberPriceText: string; regularPriceText: string;
+  memberPriceNumber: string; regularPriceNumber: string; artworkProvided: string;
+  activityType: string; activityGroup: string; activitySubtype: string; sourceNote: string; descriptionWithSource: string;
+}
+interface LogItem {
+  id: string; diffKey: string; kind: string; venue: string; month: string; title: string; field: string;
+  bookletValue: string; osValue: string; activityId: string; rowNumber: string; updateColumn: string; updateValue: string; status: string;
+}
+interface BookletResult {
+  venue: string; sheet: string; fromMonth: string; rowsRead: number; months: string[]; notes: string[];
+  rows: BookletRow[]; toCreate: CreateItem[]; logToCreate: LogItem[]; logToUpdate: LogItem[]; logToResolve: LogItem[];
+  matched: number; sendEmail: boolean; emailSubject: string; emailHtml: string;
+}
+
+const MAX_ROWS = 4000;
+const LAST_COL = "P";
+const VENUE_CODES: { [venue: string]: string } = {
+  "Whitfords Brewing Co": "WBC", "The Ravenswood": "Ravenswood", "Hotel Darwin": "Hotel Darwin", "The Left Bank": "Left Bank"
+};
+
+function main(workbook: ExcelScript.Workbook, venue: string, osActivitiesJson: string, checkLogJson: string, fromMonth: string, osLink: string): BookletResult {
+  // 1. The venue sheet: the first visible sheet that isn't "DO NOT DELETE".
+  const sheets = workbook.getWorksheets()
+    .filter(s => !/do\s*not\s*delete/i.test(s.getName()) && s.getVisibility() === ExcelScript.SheetVisibility.visible)
+    .sort((a, b) => a.getPosition() - b.getPosition());
+  const code = VENUE_CODES[venue] || venue;
+  const fm = /^\d{4}-\d{2}$/.test(fromMonth || "") ? fromMonth : thisMonth();
+  if (!sheets.length) return emptyResult(venue, fm, ["No venue sheet found in the workbook (only \"DO NOT DELETE\")."]);
+  const sheet = sheets[0];
+  // 2. Read only columns A–P of the used rows, as displayed text ("Aug-24" stays "Aug-24").
+  //    The used range can run thousands of columns wide because of stray formatting.
+  const used = sheet.getUsedRange(true);
+  if (!used) return emptyResult(venue, fm, ["The venue sheet is empty."]);
+  const lastRow = Math.min(MAX_ROWS, used.getRowIndex() + used.getRowCount());
+  const texts = sheet.getRange(`A1:${LAST_COL}${lastRow}`).getTexts();
+  const parsed = parseBooklet(texts, venue);
+
+  // 3. Compare with the OS, from fromMonth onwards.
+  const os = parseOsActivities(osActivitiesJson);
+  const log = parseLog(checkLogJson);
+  const months = uniq(parsed.rows.map(r => r.month)).sort();
+  const actMonths = months.filter(m => m >= fm);
+  const toCreate: CreateItem[] = [];
+  const wanted: LogItem[] = [];
+  let matched = 0;
+  actMonths.forEach(month => {
+    const rows = parsed.rows.filter(r => r.month === month);
+    const range = monthRange(month);
+    const evs = os.filter(e => e.start && e.start <= range.end && (e.end || e.start) >= range.start && !isArchived(e));
+    const pairs: { ri: number; ei: number; s: number }[] = [];
+    rows.forEach((r, ri) => evs.forEach((e, ei) => {
+      const s = e.bookletKey && e.bookletKey === r.bookletKey ? 2 : score(r, e);
+      if (s >= MATCH_MIN) pairs.push({ ri, ei, s });
+    }));
+    pairs.sort((x, y) => y.s - x.s);
+    const rUsed: boolean[] = [], eUsed: boolean[] = [];
+    pairs.forEach(p => {
+      if (rUsed[p.ri] || eUsed[p.ei]) return;
+      rUsed[p.ri] = true; eUsed[p.ei] = true; matched++;
+      const r = rows[p.ri], e = evs[p.ei];
+      diffs(r, e).forEach(d => wanted.push(logItem(`${code}|${month}|${slug(r.title)}|${d.field}`, "Different", venue, month, r.title, d.field, d.booklet, d.os, e.id, String(r.rowNumber), d.updateColumn, d.updateValue)));
+    });
+    rows.forEach((r, i) => {
+      if (rUsed[i]) return;
+      // A booklet key on any OS activity (another month, archived) means it was already created once: don't recreate.
+      if (os.some(e => e.bookletKey && e.bookletKey === r.bookletKey)) return;
+      toCreate.push(createItem(r, code));
+    });
+    evs.forEach((e, i) => {
+      if (!eUsed[i] && e.loadedRewards) wanted.push(logItem(`${code}|${month}|os|${e.id}`, "In OS only", venue, month, e.title, "", "Not in the booklet", e.title, e.id, "", "", ""));
+    });
+  });
+  parsed.notes.forEach(n => wanted.push(logItem(`${code}|note|${slug(n).slice(0, 80)}`, "Booklet note", venue, "", "Booklet layout", "", n, "", "", "", "", "")));
+
+  // 4. Against the Booklet Check list: new, changed (reopened) and no longer applying.
+  const byKey: { [key: string]: LogItem } = {};
+  log.forEach(l => { byKey[l.diffKey] = l; });
+  const wantedKeys: { [key: string]: boolean } = {};
+  const logToCreate: LogItem[] = [], logToUpdate: LogItem[] = [], logToResolve: LogItem[] = [];
+  wanted.forEach(w => {
+    if (wantedKeys[w.diffKey]) return;
+    wantedKeys[w.diffKey] = true;
+    const have = byKey[w.diffKey];
+    if (!have) { logToCreate.push(w); return; }
+    if (have.bookletValue !== w.bookletValue || have.osValue !== w.osValue) logToUpdate.push({ ...w, id: have.id, status: "Open" });
+  });
+  log.forEach(l => { if (l.status === "Open" && !wantedKeys[l.diffKey]) logToResolve.push({ ...l, status: "Resolved" }); });
+
+  const reopened = logToUpdate.length;
+  const sendEmail = toCreate.length + logToCreate.length + reopened > 0;
+  const subjectParts = [
+    toCreate.length ? `${toCreate.length} new ${toCreate.length === 1 ? "activity" : "activities"} added to Submissions` : "",
+    logToCreate.length + reopened ? `${logToCreate.length + reopened} ${logToCreate.length + reopened === 1 ? "item" : "items"} to review` : ""
+  ].filter(Boolean);
+  return {
+    venue, sheet: sheet.getName(), fromMonth: fm, rowsRead: parsed.rows.length, months, notes: parsed.notes,
+    rows: parsed.rows.filter(r => r.month >= fm), toCreate, logToCreate, logToUpdate, logToResolve, matched,
+    sendEmail, emailSubject: `${code} booklet: ${subjectParts.join(", ") || "no changes"}`,
+    emailHtml: emailHtml(code, toCreate, logToCreate.concat(logToUpdate), osLink)
+  };
+}
+
+// ── Parsing (same rules as index.html parseBooklet) ──
+const MONTH_NAMES = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+interface Header { m: number; y: number; hasYear: boolean; i: number; label: string; key: string; }
+
+function monthHeader(text: string): { m: number; y: number; hasYear: boolean } | null {
+  const t = String(text || "").trim().toLowerCase().replace(/\s+/g, " ");
+  if (!t) return null;
+  let m = t.match(/^([a-z]+)\.?[\s\-\/']*(\d{2}|\d{4})?$/);
+  if (m) {
+    const word = m[1];
+    const i = MONTH_NAMES.findIndex(n => word.length >= 3 && (n.indexOf(word) === 0 || (word === "sept" && n === "september")));
+    if (i < 0) return null;
+    if (!m[2]) return { m: i, y: 0, hasYear: false };
+    return { m: i, y: m[2].length === 2 ? 2000 + Number(m[2]) : Number(m[2]), hasYear: true };
+  }
+  m = t.match(/^\d{1,2}\/(\d{1,2})\/(\d{2}|\d{4})$/);
+  if (m) {
+    const mi = Number(m[1]) - 1;
+    if (mi < 0 || mi > 11) return null;
+    return { m: mi, y: m[2].length === 2 ? 2000 + Number(m[2]) : Number(m[2]), hasYear: true };
+  }
+  return null;
+}
+// Headers without a year ("AUGUST") take it from their neighbours: forwards from the first header with
+// a year, backwards before it. With none at all, the last header is placed no later than six months ahead.
+function assignYears(headers: Header[]): void {
+  if (!headers.length) return;
+  let k = headers.findIndex(h => h.hasYear);
+  if (k < 0) {
+    const now = new Date();
+    const limit = now.getFullYear() * 12 + now.getMonth() + 6;
+    const last = headers[headers.length - 1];
+    let y = now.getFullYear() + 1;
+    while (y * 12 + last.m > limit) y--;
+    last.y = y; last.hasYear = true; k = headers.length - 1;
+  }
+  for (let j = k + 1; j < headers.length; j++) { const h = headers[j], p = headers[j - 1]; if (!h.hasYear) { h.y = p.y + (h.m < p.m ? 1 : 0); h.hasYear = true; } }
+  for (let j = k - 1; j >= 0; j--) { const h = headers[j], n = headers[j + 1]; if (!h.hasYear) { h.y = n.y - (h.m > n.m ? 1 : 0); h.hasYear = true; } }
+}
+const COLS: [string, RegExp][] = [["promotion", /^promotion/], ["appDescription", /^app\s*desc/], ["description", /^desc/], ["memberPrice", /^member\s*price/], ["regularPrice", /^regular\s*price|^rrp/], ["artwork", /^artwork/]];
+
+function parseBooklet(rows: string[][], venue: string): { rows: BookletRow[]; notes: string[] } {
+  const clean = (v: string | number | boolean) => String(v === null || v === undefined ? "" : v).replace(/ /g, " ").trim();
+  const notes: string[] = [];
+  const hi = rows.findIndex(r => (r || []).some(c => /^promotion\b/i.test(clean(c))));
+  if (hi < 0) return { rows: [], notes: ["No PROMOTION header row found, so the sheet layout has changed. Nothing was compared."] };
+  const col: { [k: string]: number } = {};
+  (rows[hi] || []).forEach((c, i) => {
+    const t = clean(c).toLowerCase();
+    const hit = COLS.find(([k, re]) => col[k] === undefined && re.test(t));
+    if (hit) col[hit[0]] = i;
+  });
+  const get = (r: string[], k: string) => col[k] === undefined ? "" : clean((r || [])[col[k]]);
+  const dataCols = ["description", "appDescription", "memberPrice", "regularPrice", "artwork"];
+  const headers: Header[] = [];
+  rows.forEach((r, i) => {
+    if (i === hi) return;
+    const first = get(r, "promotion") || clean((r || []).find(c => clean(c) !== "") || "");
+    if (!first || dataCols.some(k => get(r, k) !== "")) return;
+    const h = monthHeader(first);
+    if (h) headers.push({ m: h.m, y: h.y, hasYear: h.hasYear, i, label: first, key: "" });
+  });
+  assignYears(headers);
+  const seen: { [key: string]: Header } = {};
+  headers.forEach(h => {
+    h.key = `${h.y}-${pad(h.m + 1)}`;
+    if (seen[h.key]) notes.push(`"${h.label}" (row ${h.i + 1}) repeats ${monthLabel(h.key)} from row ${seen[h.key].i + 1}. Rows under it are counted in ${monthLabel(h.key)}: check the header.`);
+    else seen[h.key] = h;
+  });
+  for (let j = 1; j < headers.length; j++) if (headers[j].key < headers[j - 1].key) notes.push(`"${headers[j].label}" (row ${headers[j].i + 1}) comes after ${monthLabel(headers[j - 1].key)}, so the months are out of order there.`);
+  const out: BookletRow[] = [];
+  let hp = -1, orphans = 0;
+  rows.forEach((r, i) => {
+    while (hp + 1 < headers.length && headers[hp + 1].i <= i) hp++;
+    if (i === hi || (hp >= 0 && headers[hp].i === i)) return;
+    const promotion = get(r, "promotion"), description = get(r, "description"), appDescription = get(r, "appDescription");
+    if (!promotion && !description && !appDescription) return;
+    if (/^example\b/i.test(promotion)) return;
+    if (hp < 0) { orphans++; return; }
+    const month = headers[hp].key, range = monthRange(month);
+    const artwork = get(r, "artwork");
+    const title = bookletTitle(promotion, description, appDescription);
+    out.push({
+      venue, month, monthStart: range.start, monthEnd: range.end, rowNumber: i + 1, promotion, title, description, appDescription,
+      memberPrice: get(r, "memberPrice"), regularPrice: get(r, "regularPrice"), artwork, artworkProvided: artworkFlag(artwork),
+      bookletKey: `${venue}|${month}|${slug(title)}`.slice(0, 250)
+    });
+  });
+  if (orphans) notes.push(`${orphans} row${orphans === 1 ? "" : "s"} above the first month header ${orphans === 1 ? "was" : "were"} skipped.`);
+  return { rows: out, notes };
+}
+function artworkFlag(v: string): string {
+  const t = String(v || "").trim().toLowerCase();
+  if (!t) return "";
+  if (/^y(es)?\b/.test(t)) return "Yes";
+  if (/^(no|not)\b/.test(t)) return "No";
+  if (/^n\/?a$/.test(t)) return "N/A";
+  return "";
+}
+// PROMOTION is often just a category ("Event", "BOM", "Winter Special from 18th May"); the name is then in DESCRIPTION.
+const GENERIC = "event events promo promos promotion promotions bom wom food drink drinks special specials loaded deal deals group function functions offer offers giveaway competition sponsorship day winter summer spring autumn happy hour hours from the of month beer wine cocktail member members only and new".split(" ");
+function isGeneric(s: string): boolean {
+  const w = String(s || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(x => x !== "");
+  return !w.length || w.every(x => GENERIC.indexOf(x) >= 0 || MONTH_NAMES.some(n => n.indexOf(x) === 0 && x.length >= 3) || /^\d+(st|nd|rd|th)?$/.test(x));
+}
+// Notes to the Loaded team at the start of a cell, and links, aren't part of the name.
+function stripInstruction(text: string): string {
+  let t = String(text || "").trim();
+  t = t.replace(/^add (the )?(event )?to (the )?app\b.*?\bplease\b\s*[-–:]?\s*/i, "").replace(/^add (the )?(event )?to (the )?app\b[^-–:]*[-–:]\s*/i, "");
+  if (/^only to be displayed\b/i.test(t)) t = t.replace(/^(?:[^a-z\s]+\s+)+/, "").replace(/^in their app\s*/i, "");
+  t = t.replace(/^please\s+(could\s+you\s+)?(upload|add)(\s+(this|it|to\s+the\s+app))*(\s+(asap|early|now))*\s*[-–:]?\s*/i, "");
+  return t.replace(/\s*[-–]?\s*https?:\/\/\S+/g, "").trim();
+}
+function bookletTitle(promotion: string, description: string, appDescription: string): string {
+  let t = isGeneric(promotion) ? (description || appDescription || promotion) : promotion;
+  // A long note typed into PROMOTION ("XMAS EVE 2026 the event has just been launched, so…") with a short name in DESCRIPTION.
+  const p = stripInstruction(promotion), d = stripInstruction(description);
+  if (!isGeneric(promotion) && p.length > 45 && d && d.length < p.length && d.length <= 60) t = description;
+  t = stripInstruction(t).split(/\n|;|\.\s|\s[-–]\s*please\b/i)[0].trim();
+  if (t.length > 70) t = t.slice(0, 70).replace(/\s+\S*$/, "") + "…";
+  return t || promotion || "Untitled";
+}
+// "$10.00" → [10]; "$11.50 / $16.50 / $47" → [11.5,16.5,47]; "FREE" → [0]; "Min spend", "TBC", "$10 off", "10%" → [].
+function priceNums(v: string): number[] {
+  const t = String(v || "").toLowerCase().replace(/(\d)\.\s+(\d)/g, "$1.$2");
+  if (!t.trim() || /%|\boff\b/.test(t)) return [];
+  if (/^\s*free\b/.test(t)) return [0];
+  const re = /\$/.test(t) ? /\$\s*(\d+(?:\.\d+)?)/g : /(\d+(?:\.\d+)?)/g;
+  const out: number[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(t)) !== null) { const n = Number(m[1]); if (isFinite(n)) out.push(n); }
+  return out;
+}
+
+// ── Matching (same rules as index.html bkScore / bkDiffs) ──
+const STOP = "the a an of for and with on in at to our your my we us join enjoy members member loaded rewards month this every all is are be from by per pint pints only plus get grab it its".split(" ");
+const SYN: { [w: string]: string } = { bom: "beer", wom: "wine", parmy: "parma", parmi: "parma", parmigiana: "parma", xmas: "christmas", nye: "new year" };
+const MATCH_MIN = 0.6;
+function tokens(s: string): string[] {
+  const out: string[] = [];
+  String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).forEach(w => {
+    if (!w || STOP.indexOf(w) >= 0 || /^\d/.test(w) || w.length < 2) return;
+    (SYN[w] || w).split(" ").forEach(x => { const y = x.length > 3 ? x.replace(/s$/, "") : x; if (out.indexOf(y) < 0) out.push(y); });
+  });
+  return out;
+}
+function score(r: BookletRow, e: OsActivity): number {
+  const a = tokens(r.title), b = tokens(e.title);
+  if (!a.length || !b.length) return 0;
+  const n = a.filter(x => b.indexOf(x) >= 0).length;
+  if (!n) return 0;
+  let s = n / Math.min(a.length, b.length);
+  if (s < 0.6) {
+    const d = tokens(`${r.promotion} ${r.description}`);
+    const m = b.filter(x => d.indexOf(x) >= 0).length;
+    s = Math.max(s, 0.9 * m / b.length);
+  }
+  return s;
+}
+function normText(s: string): string { return String(s || "").toLowerCase().replace(/[^a-z0-9$]+/g, " ").trim(); }
+function similar(a: string, b: string): boolean {
+  const x = normText(a), y = normText(b);
+  if (!x || !y) return false;
+  if (x === y || x.indexOf(y) >= 0 || y.indexOf(x) >= 0) return true;
+  const A = tokens(a), B = tokens(b);
+  if (!A.length || !B.length) return false;
+  return A.filter(t => B.indexOf(t) >= 0).length / Math.max(A.length, B.length) >= 0.5;
+}
+function money(n: number): string { return n ? `$${n.toFixed(2)}` : "none"; }
+function diffs(r: BookletRow, e: OsActivity): Diff[] {
+  const d: Diff[] = [];
+  const price = (field: string, text: string, osVal: number, column: string) => {
+    const nums = priceNums(text);
+    if (!nums.length) return;
+    if (osVal && nums.some(n => Math.abs(n - osVal) < 0.005)) return;
+    if (!osVal && nums.indexOf(0) >= 0) return;
+    d.push({ field, booklet: text, os: money(osVal), updateColumn: nums.length === 1 ? column : "", updateValue: nums.length === 1 ? String(nums[0]) : "", why: nums.length === 1 ? "" : "Several prices in the booklet, so update this one by hand." });
+  };
+  price("Member price", r.memberPrice, e.loadedBasePrice, "LoadedBasePrice");
+  price("Regular price", r.regularPrice, e.regularPrice, "RegularPrice");
+  if (r.appDescription && !similar(r.appDescription, e.appDescription)) d.push({ field: "App description", booklet: r.appDescription, os: e.appDescription || "none", updateColumn: "AppDescription", updateValue: r.appDescription, why: "" });
+  const osDesc = e.longDescription || e.description || "";
+  if (r.description && !similar(r.description, osDesc)) d.push({ field: "Description", booklet: r.description, os: osDesc || "none", updateColumn: "LongDescription", updateValue: r.description, why: "" });
+  if (!e.loadedRewards) d.push({ field: "Loaded Rewards", booklet: "In the Loaded booklet", os: "Not marked Loaded Rewards", updateColumn: "LoadedRewards", updateValue: "true", why: "" });
+  // Activities the flow created from the booklet carry the artwork note in their source line, so they are not flagged again.
+  if (r.artworkProvided === "Yes" && !e.hasArtwork && !e.bookletKey) d.push({ field: "Artwork", booklet: `Provided in the Loaded folder (${r.artwork})`, os: "No artwork on the activity", updateColumn: "", updateValue: "", why: "Add the artwork on the activity itself." });
+  return d;
+}
+function activityShape(r: BookletRow): { type: string; group: string; subtype: string } {
+  const t = `${r.promotion} ${r.title}`.toLowerCase();
+  if (/\bbom\b|beer of the month/.test(t)) return { type: "Promotion / Offer", group: "Food & Beverage", subtype: "Beer of the Month" };
+  if (/\bwom\b|wine of the month/.test(t)) return { type: "Promotion / Offer", group: "Food & Beverage", subtype: "Wine of the Month" };
+  if (/\bevent|club\b|night|party|ticket|trivia|cup\b|eve\b|kids/.test(t)) return { type: "Event", group: "Events & Entertainment", subtype: /ticket|\+\s*bf/i.test(`${r.description} ${r.memberPrice}`) ? "Ticketed Event" : "Free Event" };
+  if (/happy hour/.test(t)) return { type: "Promotion / Offer", group: "Promotions & Offers", subtype: "Happy Hour" };
+  return { type: "Promotion / Offer", group: "Promotions & Offers", subtype: "Member Exclusive" };
+}
+function createItem(r: BookletRow, code: string): CreateItem {
+  const shape = activityShape(r);
+  const mp = priceNums(r.memberPrice), rp = priceNums(r.regularPrice);
+  const sourceNote = `Source: Venue Activation Booklet (${code}, ${monthLabel(r.month)}, row ${r.rowNumber})${r.artwork ? `. Artwork in the Loaded folder: ${r.artwork}` : ""}`;
+  return {
+    bookletKey: r.bookletKey, title: r.title, venue: r.venue, month: r.month, monthStart: r.monthStart, monthEnd: r.monthEnd, rowNumber: r.rowNumber,
+    promotion: r.promotion, description: r.description, appDescription: r.appDescription,
+    memberPriceText: r.memberPrice, regularPriceText: r.regularPrice,
+    memberPriceNumber: mp.length === 1 ? String(mp[0]) : "", regularPriceNumber: rp.length === 1 ? String(rp[0]) : "",
+    artworkProvided: r.artworkProvided, activityType: shape.type, activityGroup: shape.group, activitySubtype: shape.subtype,
+    sourceNote, descriptionWithSource: [r.description, (mp.length > 1 || rp.length > 1) ? `Prices in the booklet: member ${r.memberPrice || "—"}, regular ${r.regularPrice || "—"}` : "", sourceNote].filter(Boolean).join("\n\n")
+  };
+}
+function logItem(diffKey: string, kind: string, venue: string, month: string, title: string, field: string, bookletValue: string, osValue: string, activityId: string, rowNumber: string, updateColumn: string, updateValue: string): LogItem {
+  return { id: "", diffKey: diffKey.slice(0, 250), kind, venue, month, title, field, bookletValue, osValue, activityId, rowNumber, updateColumn, updateValue, status: "Open" };
+}
+
+// ── Reading what the flow passes in ──
+function fieldText(v: SpField): string {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "object") return String(v.Value || v.Url || "");
+  return String(v);
+}
+function fieldNum(v: SpField): number { const n = Number(fieldText(v)); return isFinite(n) ? n : 0; }
+function fieldBool(v: SpField): boolean { const t = fieldText(v).toLowerCase(); return t === "true" || t === "yes" || t === "1"; }
+function stripHtml(s: string): string { return s.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim(); }
+function parseOsActivities(json: string): OsActivity[] {
+  let items: SpItem[] = [];
+  try { items = JSON.parse(json || "[]") as SpItem[]; } catch (e) { items = []; }
+  return (items || []).map(f => ({
+    id: fieldText(f["ID"] || f["Id"] || f["id"]), title: fieldText(f["Title"]),
+    start: fieldText(f["Start"]).slice(0, 10), end: fieldText(f["End"]).slice(0, 10),
+    stage: fieldText(f["WorkflowStage"]), status: fieldText(f["Status"]), loadedRewards: fieldBool(f["LoadedRewards"]),
+    loadedBasePrice: fieldNum(f["LoadedBasePrice"]), regularPrice: fieldNum(f["RegularPrice"]),
+    appDescription: stripHtml(fieldText(f["AppDescription"])), longDescription: stripHtml(fieldText(f["LongDescription"])),
+    description: stripHtml(fieldText(f["Description"])),
+    hasArtwork: !!(fieldText(f["EventImageUrl"]) || fieldText(f["Artwork_x0020_File"]) || fieldText(f["ArtworkFile"])),
+    bookletKey: fieldText(f["BookletKey"])
+  }));
+}
+function parseLog(json: string): LogItem[] {
+  let items: SpItem[] = [];
+  try { items = JSON.parse(json || "[]") as SpItem[]; } catch (e) { items = []; }
+  return (items || []).map(f => ({
+    id: fieldText(f["ID"] || f["Id"] || f["id"]), diffKey: fieldText(f["DiffKey"]), kind: fieldText(f["Kind"]), venue: fieldText(f["Venue"]),
+    month: fieldText(f["Month"]), title: fieldText(f["Title"]), field: fieldText(f["Field"]), bookletValue: fieldText(f["BookletValue"]),
+    osValue: fieldText(f["OSValue"]), activityId: fieldText(f["ActivityId"]), rowNumber: fieldText(f["RowNumber"]),
+    updateColumn: fieldText(f["UpdateColumn"]), updateValue: fieldText(f["UpdateValue"]), status: fieldText(f["Status"]) || "Open"
+  }));
+}
+function isArchived(e: OsActivity): boolean {
+  return ["Cancelled", "Archive", "Archived"].indexOf(e.status) >= 0 || ["Done", "Cancelled"].indexOf(e.stage) >= 0;
+}
+
+// ── Small helpers ──
+function pad(n: number): string { return (n < 10 ? "0" : "") + n; }
+function thisMonth(): string { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; }
+function monthRange(key: string): { start: string; end: string } {
+  const y = Number(key.slice(0, 4)), m = Number(key.slice(5, 7));
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return { start: `${key}-01`, end: `${key}-${pad(last)}` };
+}
+function monthLabel(key: string): string {
+  const y = Number(key.slice(0, 4)), m = Number(key.slice(5, 7));
+  return `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1]} ${y}`;
+}
+function slug(s: string): string { return String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 120); }
+function uniq(a: string[]): string[] { return a.filter((x, i) => a.indexOf(x) === i); }
+function esc(s: string): string { return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+function emptyResult(venue: string, fromMonth: string, notes: string[]): BookletResult {
+  return { venue, sheet: "", fromMonth, rowsRead: 0, months: [], notes, rows: [], toCreate: [], logToCreate: [], logToUpdate: [], logToResolve: [], matched: 0, sendEmail: false, emailSubject: "", emailHtml: "" };
+}
+function emailHtml(code: string, created: CreateItem[], review: LogItem[], osLink: string): string {
+  const link = osLink ? `${osLink}${osLink.indexOf("?") >= 0 ? "&" : "?"}panel=loaded&tab=booklets` : "";
+  const li = (s: string) => `<li>${s}</li>`;
+  return [
+    `<p>The ${esc(code)} Venue Activation Booklet was checked against the OS.</p>`,
+    created.length ? `<p><strong>${created.length} new ${created.length === 1 ? "activity" : "activities"} added to Submissions</strong> (stage Intake, tagged "From booklet"):</p><ul>${created.map(c => li(`${esc(c.title)} · ${monthLabel(c.month)} · row ${c.rowNumber}`)).join("")}</ul>` : "",
+    review.length ? `<p><strong>${review.length} ${review.length === 1 ? "item" : "items"} to review</strong> (nothing in the OS was changed):</p><ul>${review.map(r => li(`${esc(r.kind)}: ${esc(r.title)}${r.field ? " · " + esc(r.field) : ""}${r.month ? " · " + monthLabel(r.month) : ""}`)).join("")}</ul>` : "",
+    link ? `<p><a href="${link}">Open Booklet check in the OS</a></p>` : "",
+    `<p style="color:#666">The booklet itself is never changed.</p>`
+  ].join("");
+}
+```
