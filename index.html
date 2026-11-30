@@ -9086,11 +9086,23 @@ function bkPriceNums(v){
 // ── Matching (same idea as the GDR suggestions: shared key words, same venue, overlapping dates) ──
 const BK_STOP=new Set('the a an of for and with on in at to our your my we us join enjoy members member loaded rewards month this every all is are be from by per pint pints only plus get grab it its'.split(' '));
 const BK_SYN={bom:'beer',wom:'wine',parmy:'parma',parmi:'parma',parmigiana:'parma',xmas:'christmas',nye:'new year'};
+// Shared matching settings from the OS Settings list (the GDR flow and the booklet flow read the same rows).
+let BK_SETTINGS={minWordLength:3,stopWords:[],dateWindowDays:14};
+function bkParseSettings(items){
+  const out={minWordLength:3,stopWords:[],dateWindowDays:14};
+  (items||[]).forEach(f=>{
+    const key=String(f.Title||''),val=String(f.Value??'').trim();
+    if(key==='Match_MinWordLength'&&Number(val)>0)out.minWordLength=Number(val);
+    if(key==='Match_DateWindowDays'&&val!==''&&Number(val)>=0)out.dateWindowDays=Number(val);
+    if(key==='Match_StopWords'){try{const a=JSON.parse(val);if(Array.isArray(a))out.stopWords=a.map(w=>String(w).toLowerCase().trim()).filter(Boolean);}catch(e){out.stopWords=val.split(/[,\n]/).map(w=>w.toLowerCase().trim()).filter(Boolean);}}
+  });
+  return out;
+}
 function bkTokens(s){
-  const out=new Set();
+  const out=new Set();const extra=BK_SETTINGS.stopWords;
   String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9 ]+/g,' ').split(/\s+/).forEach(w=>{
-    if(!w||BK_STOP.has(w)||/^\d/.test(w)||w.length<2)return;
-    (BK_SYN[w]||w).split(' ').forEach(x=>out.add(x.length>3?x.replace(/s$/,''):x));
+    if(!w||BK_STOP.has(w)||extra.includes(w)||/^\d/.test(w)||w.length<BK_SETTINGS.minWordLength)return;
+    (BK_SYN[w]||w).split(' ').forEach(x=>{const y=x.length>3?x.replace(/s$/,''):x;if(!extra.includes(y))out.add(y);});
   });
   return out;
 }
@@ -9108,7 +9120,10 @@ const BK_MATCH_MIN=0.6;
 function bkMonthRange(key){const[y,m]=key.split('-').map(Number);return{start:toLocalISODate(new Date(y,m-1,1)),end:toLocalISODate(new Date(y,m,0))};}
 function bkOsActivities(venue,key){
   const {start,end}=bkMonthRange(key);
-  return EVENTS.filter(e=>e.venue===venue&&!isArchived(e)&&e.start&&e.start<=end&&(e.end||e.start)>=start);
+  // Activities from a Jotform GDR are dated on the artwork deadline (often the month before), so they count within the date window.
+  const shift=(iso,n)=>{const d=new Date(iso+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
+  const ws=shift(start,-BK_SETTINGS.dateWindowDays),we=shift(end,BK_SETTINGS.dateWindowDays);
+  return EVENTS.filter(e=>e.venue===venue&&!isArchived(e)&&e.start&&((e.start<=end&&(e.end||e.start)>=start)||((e.jotformId||/GDR #/.test(e.description||''))&&e.start<=we&&(e.end||e.start)>=ws)));
 }
 function bkNormText(s){return String(s||'').toLowerCase().replace(/[^a-z0-9$]+/g,' ').trim();}
 function bkSimilar(a,b){
@@ -9151,7 +9166,8 @@ function bkCompare(code,months){
     pairs.forEach(p=>{if(rUsed.has(p.ri)||eUsed.has(p.ei))return;rUsed.add(p.ri);eUsed.add(p.ei);
       const r=rows[p.ri],e=evs[p.ei];const diffs=bkDiffs(r,e);(diffs.length?res.different:res.same).push({row:r,ev:e,diffs,score:p.s});});
     rows.forEach((r,i)=>{if(!rUsed.has(i))res.missing.push({row:r,suggest:evs.filter((e,j)=>!eUsed.has(j)).map(e=>({e,s:bkScore(r,e)})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s)[0]?.e||null});});
-    evs.forEach((e,i)=>{if(!eUsed.has(i)&&e.loadedRewards)res.osOnly.push({ev:e,month:key});});
+    const {start:ms,end:me}=bkMonthRange(key);
+    evs.forEach((e,i)=>{if(!eUsed.has(i)&&e.loadedRewards&&e.start<=me&&(e.end||e.start)>=ms)res.osOnly.push({ev:e,month:key});});
   });
   return res;
 }
@@ -9349,6 +9365,68 @@ async function bkApplyLog(id,btn){
     if(typeof showToast==='function')showToast(`${item.field} updated on "${ev.title}" from the booklet`);
   }catch(e){alert('Could not update the activity: '+e.message);if(btn){btn.disabled=false;btn.textContent='Update OS from booklet';}}
 }
+// The shared OS Settings list (created from Admin & Schema by the GDR work). Missing list or rows → defaults.
+async function bkLoadSettings(){
+  if(!isAuthed||isPreviewMode)return BK_SETTINGS;
+  try{
+    const token=await getToken();
+    const norm=v=>String(v||'').toLowerCase().replace(/\s+/g,'');
+    let next=`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists?$select=id,displayName,name&$top=200`,id='';
+    while(next&&!id){const res=await fetch(next,{headers:{Authorization:'Bearer '+token}});if(!res.ok)break;const data=await res.json();id=(data.value||[]).find(l=>norm(l.displayName)==='ossettings'||norm(l.name)==='ossettings')?.id||'';next=data['@odata.nextLink']||'';}
+    if(!id)return BK_SETTINGS;
+    const items=await fetchGraphItems(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${id}/items?expand=fields&$top=200`,token);
+    BK_SETTINGS=bkParseSettings(items.map(i=>i.fields||{}));
+  }catch(e){console.warn('Could not read OS Settings; using the default matching settings.',e);}
+  return BK_SETTINGS;
+}
+function bkLogCreateItem(item){try{return JSON.parse(item.updateValue||'{}');}catch(e){return{};}}
+// "Same activity": the booklet row is this activity. Stamp its Booklet Key; the next run compares them as usual.
+async function bkLogSame(id,btn){
+  const item=BOOKLET_CHECK.find(x=>x.id===String(id));const ev=item&&bkLogActivity(item);const c=item&&bkLogCreateItem(item);
+  if(!item||!ev||!c.bookletKey){alert('This activity isn\'t loaded, so it can\'t be matched here.');return;}
+  if(!canEditCampaigns()){alert('Only editors can do this.');return;}
+  const key=writableCampaignKey('BookletKey','Booklet Key');
+  if(!key){alert('The Activities list has no Booklet Key column yet. Add it in Admin & Schema → Add missing.');return;}
+  if(btn){btn.disabled=true;btn.textContent='Saving…';}
+  try{
+    const token=await getToken(true);
+    const res=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${LIST_IDS.campaigns}/items/${ev.spId}/fields`,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({[key]:c.bookletKey})});
+    if(!res.ok)throw new Error('HTTP '+res.status+': '+(await res.text()).substring(0,200));
+    ev.bookletKey=c.bookletKey;
+    await bkPatchLog(item,{Status:'Resolved'});item.status='Resolved';
+    renderBookletCheck();
+    if(typeof showToast==='function')showToast(`"${c.title}" from the booklet is now matched to "${ev.title}"`);
+  }catch(e){alert('Could not save: '+e.message);if(btn){btn.disabled=false;btn.textContent='Same activity';}}
+}
+// "Create it": a separate activity after all, at Intake, exactly as the flow would have made it.
+async function bkLogCreate(id,btn){
+  const item=BOOKLET_CHECK.find(x=>x.id===String(id));const c=item&&bkLogCreateItem(item);
+  if(!item||!c||!c.title){alert('This item has no booklet row to create from.');return;}
+  if(!canEditCampaigns()){alert('Only editors can create activities.');return;}
+  if(!confirm(`Create "${c.title}" (${c.venue}, ${bkMonthLabel(c.month)}) in Submissions?`))return;
+  if(btn){btn.disabled=true;btn.textContent='Creating…';}
+  try{
+    const token=await getToken(true);
+    const url=`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${LIST_IDS.campaigns}/items`;
+    let payload={Title:c.title,Venue:c.venue,ActivityType:c.activityType,Start:c.monthStart+'T12:00:00Z',End:c.monthEnd+'T12:00:00Z',WorkflowStage:'Intake',Status:'Active',ActivityGroup:c.activityGroup,ActivitySubtype:c.activitySubtype,Description:c.descriptionWithSource};
+    let res;
+    for(const drop of [null,'ActivitySubtype','ActivityGroup']){if(drop)delete payload[drop];res=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({fields:payload})});if(res.ok)break;}
+    if(!res.ok)throw new Error('HTTP '+res.status+': '+(await res.text()).substring(0,200));
+    const created=await res.json();
+    const optional={};const add=(aliases,v)=>addCampaignField(optional,aliases,v);
+    add(['LoadedRewards','Loaded Rewards','LoadedRewardsPromo','IsLoaded'],true);
+    if(c.memberPriceNumber!=='')add(['LoadedBasePrice'],Number(c.memberPriceNumber));
+    if(c.regularPriceNumber!=='')add(['RegularPrice'],Number(c.regularPriceNumber));
+    add(['LongDescription','Long Description'],c.description||'');
+    add(['AppDescription','App Description','AppLongDescription','Loaded App Description'],c.appDescription||'');
+    add(['BookletKey','Booklet Key'],c.bookletKey);
+    const saved=await patchImportOptionalFields(`${url}/${created.id}`,token,optional);
+    if(saved.failed.length)console.warn('Booklet "Create it": some fields were not saved',saved.failed);
+    await bkPatchLog(item,{Status:'Resolved'});item.status='Resolved';
+    await loadCampaigns();renderBookletCheck();
+    if(typeof showToast==='function')showToast(`Created "${c.title}" (A-${created.id}) in Submissions`);
+  }catch(e){alert('Could not create the activity: '+e.message);if(btn){btn.disabled=false;btn.textContent='Create it';}}
+}
 function bkReviewHtml(){
   const st=BOOKLET_CHECK_STATE.status;
   if(isPreviewMode)return'';
@@ -9359,22 +9437,24 @@ function bkReviewHtml(){
   const open=BOOKLET_CHECK.filter(x=>x.status!=='Resolved'&&(!_bkVenue||x.venue===venueName(_bkVenue)));
   const fromBooklet=EVENTS.filter(e=>e.bookletKey&&!isArchived(e)&&['Intake','Submissions','Submitted'].includes(e.stage)&&(!_bkVenue||e.venue===venueName(_bkVenue)));
   const canEdit=canEditCampaigns();
-  const kinds=[['Different','Different from the OS'],['In OS only','In OS, not in booklet'],['Booklet note','Problems in a booklet']];
+  const kinds=[['Possible match','Possible matches: same activity, or a new one?'],['Different','Different from the OS'],['In OS only','In OS, not in booklet'],['Booklet note','Problems in a booklet']];
   const itemHtml=x=>{
     const ev=bkLogActivity(x);const matches=x.kind==='Different'&&bkLogAlreadyMatches(x);
     return`<div style="border-top:1px solid var(--line);padding-top:8px;display:grid;gap:4px">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:baseline"><span style="font-weight:700;font-size:13px">${escapeAttr(x.title)}</span>${x.field?`<span class="tag t-gr" style="font-size:10px">${escapeAttr(x.field)}</span>`:''}${x.month?`<span class="u-meta">${bkMonthLabel(x.month)}</span>`:''}<span class="u-meta">${escapeAttr(shortVenue(x.venue))}${x.rowNumber?' · row '+escapeAttr(x.rowNumber):''}</span></div>
+      ${x.kind==='Possible match'?`<div style="display:grid;gap:2px;font-size:12px;background:var(--surface-alt);border-radius:var(--radius-sm);padding:6px 8px"><div><span class="u-meta">Booklet:</span> ${bkClip(x.bookletValue,220)}</div><div><span class="u-meta">Maybe the same as:</span> ${bkClip(x.osValue,220)}</div><div class="u-meta">The flow didn't create it in case it's a duplicate (for example one that came in as a GDR).</div></div>`:''}
       ${x.kind==='Different'?`<div style="display:grid;gap:2px;font-size:12px;background:var(--surface-alt);border-radius:var(--radius-sm);padding:6px 8px"><div><span class="u-meta">Booklet:</span> <span title="${escapeAttr(x.bookletValue)}">${bkClip(x.bookletValue,220)}</span></div><div><span class="u-meta">OS:</span> <span title="${escapeAttr(x.osValue)}">${bkClip(x.osValue,220)}</span></div></div>`:x.kind==='Booklet note'?`<div class="u-meta">${escapeAttr(x.bookletValue)}</div>`:''}
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         ${ev?`<a href="#" onclick="event.preventDefault();showPop(${ev.id})" style="font-size:12px">Open activity</a>`:x.activityId?`<span class="u-meta">Activity ${escapeAttr(x.activityId)} isn't loaded (archived or deleted?)</span>`:''}
         ${matches?'<span class="tag t-g" style="font-size:10px">Already matches</span>':''}
         ${canEdit&&x.kind==='Different'&&x.updateColumn&&BK_UPDATE_COLUMNS[x.updateColumn]&&ev&&!matches?`<button class="btn btn-s" style="font-size:12px" onclick="bkApplyLog('${x.id}',this)">Update OS from booklet</button>`:''}
         ${x.kind==='Different'&&!x.updateColumn?'<span class="u-meta">Change this one by hand.</span>':''}
-        ${canEdit?`<button class="btn btn-s" style="font-size:12px" onclick="bkResolveLog('${x.id}',this)">Mark resolved</button>`:''}
+        ${canEdit&&x.kind==='Possible match'?`${ev?`<button class="btn btn-s" style="font-size:12px" onclick="bkLogSame('${x.id}',this)">Same activity</button>`:''}<button class="btn btn-s" style="font-size:12px" onclick="bkLogCreate('${x.id}',this)">Create it</button>`:''}
+        ${canEdit?`<button class="btn btn-s" style="font-size:12px" onclick="bkResolveLog('${x.id}',this)">${x.kind==='Possible match'?'Ignore':'Mark resolved'}</button>`:''}
       </div></div>`;};
   return`<div class="card" style="padding:14px;display:grid;gap:10px">
     <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline"><div class="mr-sub" style="margin:0">From the booklet flow · ${open.length} open</div><button class="btn btn-s" onclick="loadBookletCheckLog().then(renderBookletCheck)">Refresh</button></div>
-    <div class="u-meta">The flow checks the booklets every hour and logs anything that doesn't line up. Nothing in the OS changes until you press <em>Update OS from booklet</em>.</div>
+    <div class="u-meta">The flow checks the booklets at 7am and 2pm and logs anything that doesn't line up. Nothing in the OS changes until you press <em>Update OS from booklet</em>.</div>
     ${fromBooklet.length?`<details style="border:1px solid var(--line);border-radius:var(--radius-sm);padding:8px 10px"><summary style="cursor:pointer;font-weight:700;font-size:13px">Added from booklets, waiting in Submissions (${fromBooklet.length})</summary><div style="display:grid;gap:6px;margin-top:6px">${fromBooklet.map(e=>`<div style="font-size:13px"><a href="#" onclick="event.preventDefault();showPop(${e.id})">${escapeAttr(e.title)}</a> <span class="u-meta">· ${escapeAttr(shortVenue(e.venue))} · ${fmtDate(e.start)}</span></div>`).join('')}</div></details>`:''}
     ${kinds.map(([k,label])=>{const list=open.filter(x=>x.kind===k);return list.length?`<details ${k!=='In OS only'?'open':''} style="border:1px solid var(--line);border-radius:var(--radius-sm);padding:8px 10px"><summary style="cursor:pointer;font-weight:700;font-size:13px">${label} (${list.length})</summary><div style="display:grid;gap:8px;margin-top:6px">${list.map(itemHtml).join('')}</div></details>`:'';}).join('')}
     ${open.length?'':'<div class="u-meta">Nothing open. Everything the flow found has been resolved.</div>'}
@@ -9420,6 +9500,7 @@ function bkRunStaleChecks(){
 async function openBookletCheck(){
   const box=document.getElementById('lrBooklets');if(!box)return;
   renderBookletCheck();
+  await bkLoadSettings();
   await loadBookletCheckLog();
   renderBookletCheck();
   if(_bkLiveOpen||(_bkLiveOpen==null&&(isPreviewMode||BOOKLET_CHECK_STATE.status==='nolist')))bkRunStaleChecks();
@@ -16977,7 +17058,7 @@ const BOOKLET_CHECK_LIST_NAME='Booklet Check';
 function bookletCheckColumns(){
   return[
     {name:'DiffKey',displayName:'Diff Key',text:{allowMultipleLines:false,maxLength:255},indexed:true,enforceUniqueValues:true},
-    {name:'Kind',displayName:'Kind',choice:{choices:['Different','In OS only','Booklet note'],displayAs:'dropDownMenu',allowTextEntry:false}},
+    {name:'Kind',displayName:'Kind',choice:{choices:['Different','Possible match','In OS only','Booklet note'],displayAs:'dropDownMenu',allowTextEntry:false}},
     {name:'Venue',displayName:'Venue',text:{}},
     {name:'Month',displayName:'Month',text:{}},
     {name:'Field',displayName:'Field',text:{}},

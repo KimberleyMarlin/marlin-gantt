@@ -118,7 +118,7 @@ const osItems = [
   sp(5, 'Old thing', '2026-11-01', '2026-11-02', { WorkflowStage: { Value: 'Done' } }),
   sp(6, 'Plantagenet Wine of the Month', '2026-11-01', '2026-11-30', { LoadedBasePrice: 11.5, RegularPrice: 13, AppDescription: 'Enjoy our Wine of the Month', LongDescription: 'Wine of the Month - Plantagenet' }),
 ];
-const run = (rows, items, log) => plain(script.main(workbook(rows, 'WBC'), 'Whitfords Brewing Co', JSON.stringify(items), JSON.stringify(log), '2026-11', 'https://os.example/index.html'));
+const run = (rows, items, log, gdrs = [], settings = []) => plain(script.main(workbook(rows, 'WBC'), 'Whitfords Brewing Co', JSON.stringify(items), JSON.stringify(log), JSON.stringify(gdrs), JSON.stringify(settings), '2026-11', 'https://os.example/index.html'));
 // Simulate the flow writing the results, as Create item / Update item would.
 function applyRun(r, items, log) {
   let id = 100;
@@ -183,9 +183,64 @@ check('a renamed OS title still blocks re-creation through its Booklet Key', () 
   assert.equal(r5.toCreate.length, 0);
 });
 check('empty sheet and missing header are reported, not thrown', () => {
-  const r = plain(script.main(workbook([row('just a title')], 'WBC'), 'Whitfords Brewing Co', '[]', '[]', '2026-11', ''));
+  const r = plain(script.main(workbook([row('just a title')], 'WBC'), 'Whitfords Brewing Co', '[]', '[]', '[]', '[]', '2026-11', ''));
   assert.match(r.notes[0], /No PROMOTION header/);
   assert.equal(r.sendEmail, true); // the booklet note is new, so she hears about it once
+});
+// ── 4. Booklet ↔ GDR: the same promotion arriving both ways ends up on one activity ──
+check('a GDR-created activity dated the month before is attached, not duplicated', () => {
+  const items = plain(osItems).concat([
+    // Flow A made this from a Jotform GDR: dated on the artwork delivery date in November, not Loaded.
+    sp(20, 'Christmas Day Lunch', '2026-11-20', '2026-11-20', { JotformSubmissionId: '6012345678901234567', Description: 'GDR #6012345678901234567 Christmas tiles', LoadedRewards: false }),
+    sp(21, 'Guinness promo', '2026-11-01', '2026-11-30'),
+  ]);
+  const gdrs = [
+    { ID: 'g1', GdrNumber: '601', Title: 'Drop Bear tiles', Venue: { Value: 'Whitfords Brewing Co' }, Status: { Value: 'New' }, ExpectedDelivery: '2026-12-05' },
+    { ID: 'g2', GdrNumber: '602', Title: 'Melbourne Cup artwork', Venue: { Value: 'Whitfords Brewing Co' }, Status: { Value: 'New' } },
+    { ID: 'g3', GdrNumber: '603', Title: 'Melbourne Cup posters', Venue: { Value: 'Whitfords Brewing Co' }, Status: { Value: 'Linked' }, Activity: { Id: 1, Value: 'Melbourne Cup Lunch' } },
+    { ID: 'g4', GdrNumber: '604', Title: 'Trivia', Venue: { Value: 'Whitfords Brewing Co' }, Status: { Value: 'Suggested' }, SuggestedActivity: { Id: 3, Value: 'Trivia Night' } },
+  ];
+  const r = run(wbcRows(), items, [], gdrs);
+  // Christmas Day Lunch: attached to the GDR activity (stamped), so not created again; its differences are logged.
+  assert.ok(!r.toCreate.some(c => c.title === 'Christmas Day Lunch'));
+  assert.deepEqual(r.toStamp.find(t => t.activityId === '20'), { activityId: '20', activityTitle: 'Christmas Day Lunch', bookletKey: 'Whitfords Brewing Co|2026-12|christmas-day-lunch' });
+  assert.ok(r.logToCreate.some(l => l.activityId === '20' && l.field === 'Loaded Rewards'));
+  assert.ok(r.logToCreate.some(l => l.activityId === '20' && l.field === 'Member price'));
+  // Guinness: only a weak match to "Guinness promo", so it's asked about, not created, and that activity isn't also "In OS only".
+  const pm = r.logToCreate.find(l => l.kind === 'Possible match');
+  assert.equal(pm.title, '$8 Pints of Guinness on Sundays for members');
+  assert.equal(pm.activityId, '21');
+  assert.equal(JSON.parse(pm.updateValue).bookletKey, 'Whitfords Brewing Co|2026-11|8-pints-of-guinness-on-sundays-for-members');
+  assert.ok(!r.toCreate.some(c => /Guinness/.test(c.title)));
+  assert.ok(!r.logToCreate.some(l => l.kind === 'In OS only' && l.activityId === '21'));
+  // GDRs: suggested (never linked). The new Drop Bear activity gets GDR 601; Melbourne Cup's activity gets 602.
+  assert.equal(r.toCreate.find(c => c.title === '$9 Drop Bear').gdrId, 'g1');
+  assert.deepEqual(r.gdrSuggestions.map(g => g.gdrNumber + '→' + g.activityId), ['602→1']);
+  assert.match(r.emailSubject, /2 GDRs suggested/);
+  assert.match(r.emailHtml, /GDR #602 Melbourne Cup artwork → A-1 Melbourne Cup Lunch/);
+  // The flow writes it all back; the next run repeats nothing.
+  const log = [];
+  r.toStamp.forEach(t => { items.find(i => String(i.ID) === t.activityId).BookletKey = t.bookletKey; });
+  let id = 500;
+  r.toCreate.forEach(c => items.push(sp(id++, c.title, c.monthStart, c.monthEnd, { BookletKey: c.bookletKey, LoadedBasePrice: Number(c.memberPriceNumber) || 0, RegularPrice: Number(c.regularPriceNumber) || 0, LongDescription: c.description, AppDescription: c.appDescription })));
+  r.toCreate.filter(c => c.gdrId).forEach(c => { gdrs.find(g => g.ID === c.gdrId).SuggestedActivity = { Id: 500, Value: c.title }; });
+  r.gdrSuggestions.forEach(g => { gdrs.find(x => x.ID === g.gdrId).SuggestedActivity = { Id: Number(g.activityId), Value: g.activityTitle }; });
+  r.logToCreate.forEach(l => log.push({ ID: String(id++), DiffKey: l.diffKey, BookletValue: l.bookletValue, OSValue: l.osValue, Status: 'Open' }));
+  const r2 = run(wbcRows(), items, log, gdrs);
+  assert.deepEqual([r2.toCreate.length, r2.toStamp.length, r2.gdrSuggestions.length, r2.logToCreate.length, r2.logToUpdate.length, r2.sendEmail], [0, 0, 0, 0, 0, false]);
+});
+check('shared settings: stop words, word length and window come from OS Settings', () => {
+  const settings = [{ Title: 'Match_StopWords', Value: '["lunch","christmas"]' }, { Title: 'Match_MinWordLength', Value: '4' }, { Title: 'Match_DateWindowDays', Value: '0' }];
+  const items = plain(osItems).concat([sp(20, 'Christmas Day Lunch', '2026-11-20', '2026-11-20', { JotformSubmissionId: '1' })]);
+  const r = run(wbcRows(), items, [], [], settings);
+  assert.deepEqual(r.settings, { minWordLength: 4, stopWords: ['lunch', 'christmas'], dateWindowDays: 0 });
+  // With no date window the November GDR activity is out of reach for December, so the row is created.
+  assert.ok(r.toCreate.some(c => c.title === 'Christmas Day Lunch'));
+  // The OS's live check reads the same settings the same way.
+  os.BK_SETTINGS = os.bkParseSettings(settings.map(s => ({ Title: s.Title, Value: s.Value })));
+  for (const t of ['Christmas Day Lunch at the Brewery', 'NYE 2026 party', 'BOM: Feral Hop Hog IPA', 'Trivia Quiz Night'])
+    assert.deepEqual([...os.bkTokens(t)], plain(script.tokens(t)), t);
+  os.BK_SETTINGS = os.bkParseSettings([]);
 });
 check('the guide has the same script as the file', () => {
   const doc = readFileSync(join(root, 'docs', 'BOOKLET_CHECK.md'), 'utf8');

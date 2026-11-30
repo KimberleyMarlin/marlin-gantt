@@ -2,13 +2,27 @@
 
 Updated 30 Nov 2026.
 
-Each venue keeps its own **Venue Activation Booklet** (Excel) in its own SharePoint site and keeps editing it as it does now. Every hour, a Power Automate flow reads each booklet and checks it against the OS:
+Each venue keeps its own **Venue Activation Booklet** (Excel) in its own SharePoint site and keeps editing it as it does now. Twice a day, at **7am and 2pm Perth time**, a Power Automate flow reads each booklet and checks it against the OS:
 
 - **On the booklet but not in the OS** → the flow **creates the activity in Submissions** (stage Intake), tagged **From booklet** in the OS. You check it and approve it as usual.
+- **Already in the OS** (made by hand, by an earlier run, or from a venue's design request) → the flow **attaches** the booklet row to that activity instead of making a second one.
+- **Maybe already in the OS** (only a loose match) → the flow **asks instead of creating**: it shows "Possible match" in the OS for you to decide.
 - **Different from the OS** (price, description, Loaded flag, artwork) → the flow **doesn't change the OS**. It logs the difference in the **Booklet Check** list, and you decide in the OS.
 - **A Loaded activity in the OS but not in the booklet** → logged in Booklet Check, for your information.
 - **Something wrong in the booklet itself** (for example a month header that appears twice) → logged as a booklet note.
-- **Anything new** → you get **one email per booklet**, for example "WBC booklet: 3 new activities added to Submissions, 2 items to review". No email when nothing changed.
+- **A design request (GDR) for the same promotion** that isn't linked yet → the flow sets it as **Suggested** for the activity. You confirm the link in Submissions, as with any GDR.
+- **Anything new** → you get **one email per booklet**, for example "WBC booklet: 3 new activities added to Submissions, 2 items to review, 1 GDR suggested". No email when nothing changed.
+
+### Booklet ↔ GDR: one promotion, one activity
+
+Venues often send the same promotion two ways: a **Jotform design request (GDR)** for the artwork, and a row in their **booklet**. Both should end up on **one** activity, so **whichever arrives first creates the activity, and the other attaches to it**:
+
+- **GDR first:** the GDR flow creates the activity, as in the GDR guide. When the booklet row is checked, the booklet flow finds that activity and attaches to it. It doesn't create a second one. It also looks a couple of weeks either side of the month, because GDR activities are dated on the artwork deadline, often the month before the promotion. It stamps the activity with the booklet's key and logs any differences, for example the member price.
+- **Booklet first:** the booklet flow creates the activity. When the GDR arrives later, the GDR flow suggests that activity, and you confirm the link in Submissions.
+- **An unlinked GDR for a booklet promotion:** the booklet flow suggests the activity on the GDR (status **Suggested**). It never links it for you.
+- **Not sure:** if the titles only share a word or two, nothing is created. You get a **Possible match** to decide on.
+
+Both flows use the same matching settings from the **OS Settings** list (stop words, minimum word length, date window), so they agree on what counts as "the same promotion".
 
 **The booklets are never changed.** The script only reads them, and the flow never saves, moves or reformats them.
 
@@ -33,6 +47,7 @@ It uses only **standard connectors** (SharePoint, Excel Online (Business) with O
 - [ ] **Read access to each venue's SharePoint site:** WhitfordsBrewingCo, RavenswoodHotel, TheHotelDarwin and Leftbank. If you can open the booklet in your browser, you have it.
 - [ ] **Edit access to the Marketing site's lists** (Activities and the new Booklet Check list). You have this if you can edit activities in the OS.
 - [ ] **Office Scripts switched on.** It's on by default. To check, open any workbook in Excel on the web: you should see an **Automate** tab. If there's no Automate tab, see [Troubleshooting](#8-troubleshooting).
+- [ ] **The OS Settings list and the Design Requests list on the Marketing site.** Both come from the GDR setup: **Admin & Schema → OS Settings list** and **Admin & Schema → Design Requests list**. If OS Settings doesn't exist yet, see step 9b.
 - [ ] **The OS address.** In the OS, go to **Loaded Rewards → Booklet check → Copy link**. Paste it somewhere and delete everything from `?` onwards. That's your OS address, for example `https://…/index.html`.
 
 The four booklets:
@@ -75,9 +90,9 @@ You build the flow once for WBC, test it, then copy it for the other three venue
 
 1. Go to **make.powerautomate.com → + Create → Scheduled cloud flow**.
 2. **Flow name:** `Booklet → OS check – WBC`. **Starting:** today, **7:05 AM**. **Repeat every:** `1` **Day**. Click **Create**.
-3. Click the **Recurrence** step and fill it in. This runs it every hour from 7am to 7pm, Perth time:
+3. Click the **Recurrence** step and fill it in. This runs it twice a day, at 7:05am and 2:05pm Perth time:
    - **Time zone:** `(UTC+08:00) Perth`
-   - **At these hours:** select **7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19**
+   - **At these hours:** select **7** and **14**
    - **At these minutes:** `5`
 
 ### 4.2 Two settings
@@ -93,7 +108,7 @@ You build the flow once for WBC, test it, then copy it for the other three venue
    - **Name:** `ForceRun` · **Type:** Boolean · **Value:** `false`
    Set it to `true` only while testing (section 5).
 
-### 4.3 Only run when the booklet changed (and once every morning)
+### 4.3 7am: always. 2pm: only if the booklet changed
 
 6. **+ New step → SharePoint → Get file metadata**. Rename it to `Get booklet info`.
    - **Site Address:** choose **WhitfordsBrewingCo**. If it isn't listed, choose **Enter custom value** and paste `https://marlingroupaus.sharepoint.com/sites/WhitfordsBrewingCo`.
@@ -101,14 +116,14 @@ You build the flow once for WBC, test it, then copy it for the other three venue
 7. **+ New step → Condition**. Rename it to `Should it run`.
    - Left box (*expression*):
      ```
-     or(variables('ForceRun'), equals(formatDateTime(convertFromUtc(utcNow(),'W. Australia Standard Time'),'HH'),'07'), greater(ticks(outputs('Get_booklet_info')?['body/LastModified']), ticks(addMinutes(utcNow(),-65))))
+     or(variables('ForceRun'), equals(formatDateTime(convertFromUtc(utcNow(),'W. Australia Standard Time'),'HH'),'07'), greater(ticks(outputs('Get_booklet_info')?['body/LastModified']), ticks(addMinutes(utcNow(),-425))))
      ```
    - Middle: **is equal to**
    - Right box (*expression*): `true`
    - In **If no**: **Add an action → Terminate**, **Status:** Succeeded.
    - Leave **If yes** empty. Every step below goes **after** the Condition, not inside it: hover under the Condition and click **+**.
 
-   In words: run if you're testing, or it's the 7am run (the daily safety net), or the booklet changed in the last hour.
+   In words: run if you're testing, or it's the 7am run (the full daily pass), or the booklet changed since the 7:05am run (the last 7 hours 5 minutes).
 
 ### 4.4 Read what's in the OS now
 
@@ -117,13 +132,24 @@ You build the flow once for WBC, test it, then copy it for the other three venue
    - Click **Show advanced options**.
    - **Filter Query** (type it in; the `@{…}` part becomes a token):
      ```
-     Venue eq 'Whitfords Brewing Co' and End ge '@{variables('FromMonth')}-01T00:00:00Z'
+     Venue eq 'Whitfords Brewing Co' and End ge '@{formatDateTime(addDays(concat(variables('FromMonth'),'-01'),-31),'yyyy-MM-dd')}T00:00:00Z'
      ```
+     It reaches back a month, so activities made from a GDR (dated on the artwork deadline, often the month before) are found too.
    - **Top Count:** `1000`
 9. **+ New step → SharePoint → Get items**. Rename it to `Get booklet check items`.
    - **Site Address:** the Marketing site. **List Name:** **Booklet Check**.
    - **Filter Query:** `Venue eq 'Whitfords Brewing Co'`
    - **Top Count:** `5000`
+
+**9a.** **+ New step → SharePoint → Get items**. Rename it to `Get design requests`.
+   - **Site Address:** the Marketing site. **List Name:** **Design Requests**.
+   - **Filter Query:** `Venue eq 'Whitfords Brewing Co'`
+   - **Top Count:** `1000`
+
+**9b.** **+ New step → SharePoint → Get items**. Rename it to `Get settings`.
+   - **Site Address:** the Marketing site. **List Name:** **OS Settings**. No filter.
+   - These are the matching settings the GDR flow uses too: `Match_StopWords`, `Match_MinWordLength` and `Match_DateWindowDays`. Without a row, the defaults apply: no extra stop words, 3 letters and 14 days.
+   - **If the OS Settings list doesn't exist yet,** skip this step and type `[]` in **settingsJson** at step 10. Add the step later.
 
 ### 4.5 Run the script on the booklet
 
@@ -131,10 +157,12 @@ You build the flow once for WBC, test it, then copy it for the other three venue
     - **Location:** **WhitfordsBrewingCo**. If it isn't listed, choose **Enter custom value** and paste the site address from step 6.
     - **Document Library:** **Documents**
     - **File:** browse to the same booklet as step 6.
-    - **Script:** **BookletToJson**. Five boxes appear:
+    - **Script:** **BookletToJson**. Seven boxes appear:
       - **venue:** `Whitfords Brewing Co` (exactly as the OS writes it)
       - **osActivitiesJson** (*expression*): `string(outputs('Get_activities')?['body/value'])`
       - **checkLogJson** (*expression*): `string(outputs('Get_booklet_check_items')?['body/value'])`
+      - **gdrJson** (*expression*): `string(outputs('Get_design_requests')?['body/value'])`
+      - **settingsJson** (*expression*): `string(outputs('Get_settings')?['body/value'])`
       - **fromMonth** (*expression*): `variables('FromMonth')`
       - **osLink:** your OS address from section 1, without the `?…` part.
 
@@ -165,6 +193,40 @@ You build the flow once for WBC, test it, then copy it for the other three venue
       | Booklet Key | `items('Create_activities')?['bookletKey']` |
 
       Leave every other field empty. The Description ends with the source line, for example "Source: Venue Activation Booklet (WBC, Dec 2026, row 562). Artwork in the Loaded folder: Yes". When the booklet lists several prices (like "$11.50 / $16.50 / $47"), the price fields stay empty and the Description lists the prices instead.
+    - Still inside **Create activities**, under **Create activity**: **Add an action → Condition**. Rename it to `GDR to suggest`.
+      - Left (*expression*): `empty(items('Create_activities')?['gdrId'])` · **is equal to** · Right (*expression*): `false`
+      - In **If yes**: **SharePoint → Send an HTTP request to SharePoint**. Rename it to `Suggest the new activity on the GDR`:
+        - **Site Address:** the Marketing site · **Method:** `POST`
+        - **Uri** (type it; the `@{…}` part becomes a token): `_api/web/lists/getbytitle('Design Requests')/items(@{items('Create_activities')?['gdrId']})`
+        - **Headers** (four rows):
+
+          | Key | Value |
+          |---|---|
+          | `Accept` | `application/json;odata=nometadata` |
+          | `Content-Type` | `application/json;odata=nometadata` |
+          | `IF-MATCH` | `*` |
+          | `X-HTTP-Method` | `MERGE` |
+        - **Body:**
+          ```
+          {"SuggestedActivityId": @{outputs('Create_activity')?['body/ID']}, "Status": "Suggested"}
+          ```
+      This only **suggests**: the GDR's **Activity** stays empty until you confirm in Submissions.
+
+### 4.6b Attach to activities that are already there
+
+11b. **+ New step → Apply to each** (after **Create activities**, not inside it). Rename it to `Stamp booklet keys`.
+    - **Select an output** (*expression*): `outputs('Run_BookletToJson')?['body/result/toStamp']`
+    - Inside: **SharePoint → Send an HTTP request to SharePoint**, with the same **Headers** as above:
+      - **Site Address:** Marketing site · **Method:** `POST`
+      - **Uri:** `_api/web/lists(guid'269191b2-47c7-4c0c-94bb-52c25ecb467f')/items(@{items('Stamp_booklet_keys')?['activityId']})` (that GUID is the Activities list)
+      - **Body:** `{"BookletKey": "@{items('Stamp_booklet_keys')?['bookletKey']}"}`
+    This writes only the Booklet Key on activities the booklet matched (for example one made from a GDR). Nothing else on the activity changes.
+
+11c. **+ New step → Apply to each**. Rename it to `Suggest GDRs`.
+    - **Select an output** (*expression*): `outputs('Run_BookletToJson')?['body/result/gdrSuggestions']`
+    - Inside: **Send an HTTP request to SharePoint**, with the same **Headers**:
+      - **Uri:** `_api/web/lists/getbytitle('Design Requests')/items(@{items('Suggest_GDRs')?['gdrId']})`
+      - **Body:** `{"SuggestedActivityId": @{items('Suggest_GDRs')?['activityId']}, "Status": "Suggested"}`
 
 ### 4.7 Log differences in Booklet Check
 
@@ -239,13 +301,14 @@ If the first run would create more than you expect (dozens of activities), stop 
 For each venue:
 
 1. Open the WBC flow → **… → Save As**, then name it, for example, `Booklet → OS check – Ravenswood`. Open the copy and **turn it on** (copies start off).
-2. Change these four steps. Nothing else changes.
+2. Change these five steps. Nothing else changes.
 
    | Step | Change |
    |---|---|
    | Get booklet info | **Site Address** and **File Identifier** → that venue's site and booklet (table in section 1) |
    | Get activities | `Venue eq '…'` → the venue's OS name, e.g. `The Ravenswood` |
    | Get booklet check items | `Venue eq '…'` → the same venue name |
+   | Get design requests | `Venue eq '…'` → the same venue name |
    | Run BookletToJson | **Location** and **File** → the venue's site and booklet; **venue** → the venue's OS name |
 
 3. Test it as in section 5 (ForceRun `true`, run twice, back to `false`).
@@ -262,12 +325,16 @@ You can swap the schedule for **SharePoint → When a file is created or modifie
 
 Then turn on **Settings → Concurrency control** with **Degree of Parallelism** `1`, and add a **Delay** of 30 minutes as the first step. This is needed because Excel AutoSave fires on every keystroke pause. In **Should it run**, use just `true`.
 
-The schedule is recommended: it picks up changes within the hour, sends at most one email an hour, and the 7am run is the daily safety net.
+The schedule is recommended: changes are picked up by the next 7am or 2pm run, you get at most two emails a day per booklet, and the 7am run is the full daily pass.
 
 ## 7. Using it day to day
 
 - **Loaded Rewards → Booklet check** (or the link in the email) shows **From the booklet flow** first:
-  - **Added from booklets, waiting in Submissions:** what the flow created. Approve or edit these as usual in Submissions, where they're tagged **From booklet**.
+  - **Added from booklets, waiting in Submissions:** what the flow created. Approve or edit these as usual in Submissions, where they're tagged **From booklet**. If the flow also suggested a GDR for one, you'll see the suggestion on the GDR in Submissions.
+  - **Possible matches:** a booklet row that looks a bit like an existing activity (for example one that came in as a GDR):
+    - **Same activity** attaches the booklet row to it. The next run then compares them.
+    - **Create it** makes it as a new activity in Submissions, as the flow would have.
+    - **Ignore** leaves both as they are.
   - **Different from the OS:** booklet value and OS value side by side.
     - **Update OS from booklet** writes that one field to the activity and resolves the item.
     - **Mark resolved** leaves the OS as it is.
@@ -289,7 +356,11 @@ The schedule is recommended: it picks up changes within the hour, sends at most 
 | Create activity fails with **"invalid choice"** or similar | A choice column (Activity Type, Group, Subtype, Workflow Stage, Status) doesn't have that value. In the OS, **Admin & Schema → choice checks** adds missing values. Or edit the column's choices in SharePoint. |
 | Create activity fails on a **price** | Make sure you used the `if(empty(…),null,float(…))` expression, not the raw value. |
 | **Same activity created twice** | Check that the **Booklet Key** field is filled in **Create activity**, and that **Get activities** returns that activity. Its End date must be this month or later. |
-| **An email every hour about the same items** | The log steps aren't saving. Check **Log new items** ran without errors, and that the **Booklet Check** list has the **Diff Key** column. |
+| **An email every run about the same items** | The log steps aren't saving. Check **Log new items** ran without errors, and that the **Booklet Check** list has the **Diff Key** column. |
+| **Get settings** fails: list not found | The OS Settings list doesn't exist yet. Create it in **Admin & Schema → OS Settings list**, or delete the step and type `[]` in **settingsJson**. |
+| **Send an HTTP request** fails with "Column 'BookletKey' does not exist" | Add the Booklet Key column: OS → **Admin & Schema → Add missing**. |
+| **Suggest… on the GDR** fails with "SuggestedActivityId does not exist" | The Design Requests list is missing its **Suggested Activity** column. In the OS, go to **Admin & Schema → Design Requests list → Add the missing columns**. |
+| A booklet promotion and a GDR ended up as **two activities** | Merge them as usual (**Merge into…** on the activity). To stop it happening again, check the GDR's activity has the right **Venue**, and that its title shares a key word with the booklet. You can also raise **Match_DateWindowDays** in OS Settings. |
 | `notes` says **No PROMOTION header row found** | The venue changed the sheet layout. Nothing was created. Ask them to keep the PROMOTION / DESCRIPTION / APP DESCRIPTION / MEMBER PRICE / REGULAR PRICE / ARTWORK header row. |
 | Rows land in the **wrong month** | Check the booklet's month header rows. A repeated or misspelled header shows up in **Problems in a booklet**. |
 | Did the flow change the booklet? | It shouldn't: the script only reads. To check, open the booklet's **Version history** in SharePoint: the flow's runs should not appear as versions. |
@@ -308,13 +379,18 @@ The script and the OS's live check use the same rules. `scripts/booklet/test.mjs
 - **Booklet Key:** `venue|yyyy-MM|title-in-lowercase-with-dashes`, for example `Whitfords Brewing Co|2026-12|christmas-day-lunch`.
 - **Matching:** an activity at the same venue whose dates overlap the month, with the same Booklet Key or a similar title. "Similar" means most key words are shared: "BOM" + "Beer of the Month - Feral Hop Hog" matches "BOM November: Feral Hop Hog". Each row matches at most one activity per month. Done and archived activities don't count.
 - **Never created twice:** a row isn't created if any OS activity has its Booklet Key, even after the activity is renamed.
+- **Shared settings (OS Settings list):** extra stop words (`Match_StopWords`, a JSON list), minimum word length (`Match_MinWordLength`, default 3) and date window (`Match_DateWindowDays`, default 14). The GDR flow uses the same three, so both routes agree.
+- **Activities from a GDR** (with a Jotform Submission ID, or "GDR #" in the Description) are matched within the date window either side of the month. This is because they're dated on the artwork deadline.
+- **Attach:** when a row matches an activity without a Booklet Key, the activity gets the row's key ("toStamp").
+- **Possible match:** a row that matches nothing well, but shares at least one key word with an activity that month, is logged as a Possible match and **not** created.
+- **GDR suggestions:** an unlinked GDR at the same venue (no Activity and no Suggested Activity, not Closed) that shares a key word with a booklet row is suggested for that row's activity. A deadline in the month only breaks ties. Each GDR is suggested once, and is never linked automatically.
 - **Differences:**
   - member and regular price (when the booklet has one price, or the OS price isn't one of several)
   - app description and description (when they share less than half their words)
   - not marked Loaded Rewards
   - artwork provided but none on the activity (not checked on activities the flow created)
 - **Logged once:** each difference has a Diff Key (`WBC|2026-11|beer-of-the-month-feral-hop-hog|Member price`). The same difference updates its row instead of adding a new one. When the values change it's reopened. When it no longer applies it's resolved automatically.
-- **Email:** only when something was created, newly logged or reopened.
+- **Email:** only when something was created, newly logged, reopened or a GDR was suggested.
 
 ## 10. The script to copy
 
@@ -328,12 +404,18 @@ Copy everything in the box below into the Office Scripts editor (section 3). The
 // Power Automate runs it with Excel Online (Business) → "Run script" and passes:
 //   venue            e.g. "Whitfords Brewing Co" (as written in the OS)
 //   osActivitiesJson the venue's Activities from SharePoint "Get items":  string(outputs('Get_items')?['body/value'])
-//   checkLogJson     the venue's rows from the Booklet Check list:        string(outputs('Get_Booklet_Check_items')?['body/value'])
+//   checkLogJson     the venue's rows from the Booklet Check list:        string(outputs('Get_booklet_check_items')?['body/value'])
+//   gdrJson          the venue's rows from the Design Requests list:      string(outputs('Get_design_requests')?['body/value'])
+//   settingsJson     the rows of the shared OS Settings list:             string(outputs('Get_settings')?['body/value'])
+//                    (Match_StopWords, Match_MinWordLength, Match_DateWindowDays; the GDR flow reads the same ones)
 //   fromMonth        first month to act on, "yyyy-MM" (earlier months are only read, never created or logged)
 //   osLink           the OS address, for the links in the summary email
 //
 // It returns ready-made lists, so the flow only loops and writes:
-//   toCreate      booklet rows with no matching activity → Create item in Activities (stage Intake)
+//   toCreate      booklet rows with no matching activity → Create item in Activities (stage Intake);
+//                 a row's gdrId, when set, is a GDR to point at the new activity (Suggested, never linked)
+//   toStamp       existing activities the booklet matched that have no Booklet Key yet → stamp it
+//   gdrSuggestions unlinked GDRs that look like an activity the booklet matched → Suggested Activity
 //   logToCreate   new differences / FYIs / booklet notes   → Create item in Booklet Check
 //   logToUpdate   known ones whose values changed          → Update item in Booklet Check (reopened)
 //   logToResolve  Open ones that no longer apply           → Update item in Booklet Check (Status Resolved)
@@ -354,7 +436,7 @@ interface BookletRow {
 interface OsActivity {
   id: string; title: string; start: string; end: string; stage: string; status: string; loadedRewards: boolean;
   loadedBasePrice: number; regularPrice: number; appDescription: string; longDescription: string; description: string;
-  hasArtwork: boolean; bookletKey: string;
+  hasArtwork: boolean; bookletKey: string; fromGdr: boolean;
 }
 interface Diff { field: string; booklet: string; os: string; updateColumn: string; updateValue: string; why: string; }
 interface CreateItem {
@@ -362,24 +444,33 @@ interface CreateItem {
   promotion: string; description: string; appDescription: string; memberPriceText: string; regularPriceText: string;
   memberPriceNumber: string; regularPriceNumber: string; artworkProvided: string;
   activityType: string; activityGroup: string; activitySubtype: string; sourceNote: string; descriptionWithSource: string;
+  gdrId: string; gdrNumber: string;
 }
+interface Gdr { id: string; gdrNumber: string; title: string; venue: string; status: string; activityId: string; suggestedId: string; dates: string[]; }
+interface Stamp { activityId: string; activityTitle: string; bookletKey: string; }
+interface GdrSuggestion { gdrId: string; gdrNumber: string; gdrTitle: string; activityId: string; activityTitle: string; }
 interface LogItem {
   id: string; diffKey: string; kind: string; venue: string; month: string; title: string; field: string;
   bookletValue: string; osValue: string; activityId: string; rowNumber: string; updateColumn: string; updateValue: string; status: string;
 }
 interface BookletResult {
   venue: string; sheet: string; fromMonth: string; rowsRead: number; months: string[]; notes: string[];
-  rows: BookletRow[]; toCreate: CreateItem[]; logToCreate: LogItem[]; logToUpdate: LogItem[]; logToResolve: LogItem[];
-  matched: number; sendEmail: boolean; emailSubject: string; emailHtml: string;
+  rows: BookletRow[]; toCreate: CreateItem[]; toStamp: Stamp[]; gdrSuggestions: GdrSuggestion[];
+  logToCreate: LogItem[]; logToUpdate: LogItem[]; logToResolve: LogItem[];
+  matched: number; settings: Settings; sendEmail: boolean; emailSubject: string; emailHtml: string;
 }
 
+// Shared matching settings (OS Settings list). Defaults apply when a row is missing.
+interface Settings { minWordLength: number; stopWords: string[]; dateWindowDays: number; }
+let SETTINGS: Settings = { minWordLength: 3, stopWords: [], dateWindowDays: 14 };
 const MAX_ROWS = 4000;
 const LAST_COL = "P";
 const VENUE_CODES: { [venue: string]: string } = {
   "Whitfords Brewing Co": "WBC", "The Ravenswood": "Ravenswood", "Hotel Darwin": "Hotel Darwin", "The Left Bank": "Left Bank"
 };
 
-function main(workbook: ExcelScript.Workbook, venue: string, osActivitiesJson: string, checkLogJson: string, fromMonth: string, osLink: string): BookletResult {
+function main(workbook: ExcelScript.Workbook, venue: string, osActivitiesJson: string, checkLogJson: string, gdrJson: string, settingsJson: string, fromMonth: string, osLink: string): BookletResult {
+  SETTINGS = parseSettings(settingsJson);
   // 1. The venue sheet: the first visible sheet that isn't "DO NOT DELETE".
   const sheets = workbook.getWorksheets()
     .filter(s => !/do\s*not\s*delete/i.test(s.getName()) && s.getVisibility() === ExcelScript.SheetVisibility.visible)
@@ -399,36 +490,77 @@ function main(workbook: ExcelScript.Workbook, venue: string, osActivitiesJson: s
   // 3. Compare with the OS, from fromMonth onwards.
   const os = parseOsActivities(osActivitiesJson);
   const log = parseLog(checkLogJson);
+  const gdrs = parseGdrs(gdrJson).filter(g => !g.activityId && !g.suggestedId && g.status !== "Closed" && (!g.venue || g.venue === venue));
   const months = uniq(parsed.rows.map(r => r.month)).sort();
   const actMonths = months.filter(m => m >= fm);
   const toCreate: CreateItem[] = [];
+  const toStamp: Stamp[] = [];
+  const gdrSuggestions: GdrSuggestion[] = [];
+  const gdrUsed: { [id: string]: boolean } = {};
+  const stamped: { [id: string]: boolean } = {};
   const wanted: LogItem[] = [];
   let matched = 0;
+  // An unlinked GDR that looks like this booklet row: same venue and a shared key word. A deadline in the month
+  // only breaks ties: on its own it would pair unrelated requests that happen to be due the same month.
+  const findGdr = (r: BookletRow): Gdr | null => {
+    let best: Gdr | null = null, bestScore = 0;
+    gdrs.forEach(g => {
+      if (gdrUsed[g.id]) return;
+      const t = tokens(r.title), u = tokens(g.title);
+      const shared = t.filter(x => u.indexOf(x) >= 0).length;
+      const inMonth = g.dates.some(d => d >= r.monthStart && d <= r.monthEnd);
+      if (!shared) return;
+      const sc = shared * 2 + (inMonth ? 1 : 0);
+      if (sc > bestScore) { best = g; bestScore = sc; }
+    });
+    return best;
+  };
   actMonths.forEach(month => {
     const rows = parsed.rows.filter(r => r.month === month);
     const range = monthRange(month);
-    const evs = os.filter(e => e.start && e.start <= range.end && (e.end || e.start) >= range.start && !isArchived(e));
+    // Activities at the venue in this month. Ones that came from a GDR are dated on the artwork deadline,
+    // often the month before, so they count within DateWindowDays either side of the month.
+    const wStart = addDays(range.start, -SETTINGS.dateWindowDays), wEnd = addDays(range.end, SETTINGS.dateWindowDays);
+    const evs = os.filter(e => e.start && !isArchived(e) && (
+      (e.start <= range.end && (e.end || e.start) >= range.start) ||
+      (e.fromGdr && e.start <= wEnd && (e.end || e.start) >= wStart)));
     const pairs: { ri: number; ei: number; s: number }[] = [];
     rows.forEach((r, ri) => evs.forEach((e, ei) => {
       const s = e.bookletKey && e.bookletKey === r.bookletKey ? 2 : score(r, e);
       if (s >= MATCH_MIN) pairs.push({ ri, ei, s });
     }));
     pairs.sort((x, y) => y.s - x.s);
-    const rUsed: boolean[] = [], eUsed: boolean[] = [];
+    const rUsed: boolean[] = [], eUsed: boolean[] = [], eAsked: boolean[] = [];
     pairs.forEach(p => {
       if (rUsed[p.ri] || eUsed[p.ei]) return;
       rUsed[p.ri] = true; eUsed[p.ei] = true; matched++;
       const r = rows[p.ri], e = evs[p.ei];
+      // Attach: the activity (from a GDR, by hand or an earlier run) is this booklet row. Stamp its Booklet Key.
+      if (!e.bookletKey && !stamped[e.id]) { stamped[e.id] = true; toStamp.push({ activityId: e.id, activityTitle: e.title, bookletKey: r.bookletKey }); }
+      const g = findGdr(r);
+      if (g) { gdrUsed[g.id] = true; gdrSuggestions.push({ gdrId: g.id, gdrNumber: g.gdrNumber, gdrTitle: g.title, activityId: e.id, activityTitle: e.title }); }
       diffs(r, e).forEach(d => wanted.push(logItem(`${code}|${month}|${slug(r.title)}|${d.field}`, "Different", venue, month, r.title, d.field, d.booklet, d.os, e.id, String(r.rowNumber), d.updateColumn, d.updateValue)));
     });
     rows.forEach((r, i) => {
       if (rUsed[i]) return;
       // A booklet key on any OS activity (another month, archived) means it was already created once: don't recreate.
       if (os.some(e => e.bookletKey && e.bookletKey === r.bookletKey)) return;
-      toCreate.push(createItem(r, code));
+      // A weak match (shared key word, not similar enough): don't create, ask. Kim picks "Same activity" or "Create it".
+      const weak = evs.map((e, ei) => ({ e, ei, n: sharedWords(r, e) })).filter(x => !eUsed[x.ei] && x.n > 0).sort((a, b) => b.n - a.n)[0];
+      const item = createItem(r, code);
+      if (weak) {
+        eAsked[weak.ei] = true;
+        wanted.push(logItem(`${code}|${month}|${slug(r.title)}|possible`, "Possible match", venue, month, r.title, "Possible match",
+          `Booklet row ${r.rowNumber}: ${r.title}${r.memberPrice ? " · member " + r.memberPrice : ""}`, `A-${weak.e.id} ${weak.e.title}`, weak.e.id, String(r.rowNumber), "BookletKey", JSON.stringify(item)));
+        return;
+      }
+      const g = findGdr(r);
+      if (g) { gdrUsed[g.id] = true; item.gdrId = g.id; item.gdrNumber = g.gdrNumber; }
+      toCreate.push(item);
     });
     evs.forEach((e, i) => {
-      if (!eUsed[i] && e.loadedRewards) wanted.push(logItem(`${code}|${month}|os|${e.id}`, "In OS only", venue, month, e.title, "", "Not in the booklet", e.title, e.id, "", "", ""));
+      const inMonth = e.start <= range.end && (e.end || e.start) >= range.start;
+      if (!eUsed[i] && !eAsked[i] && e.loadedRewards && inMonth) wanted.push(logItem(`${code}|${month}|os|${e.id}`, "In OS only", venue, month, e.title, "", "Not in the booklet", e.title, e.id, "", "", ""));
     });
   });
   parsed.notes.forEach(n => wanted.push(logItem(`${code}|note|${slug(n).slice(0, 80)}`, "Booklet note", venue, "", "Booklet layout", "", n, "", "", "", "", "")));
@@ -443,21 +575,24 @@ function main(workbook: ExcelScript.Workbook, venue: string, osActivitiesJson: s
     wantedKeys[w.diffKey] = true;
     const have = byKey[w.diffKey];
     if (!have) { logToCreate.push(w); return; }
+    // A possible match Kim already decided on stays decided while it's unchanged.
     if (have.bookletValue !== w.bookletValue || have.osValue !== w.osValue) logToUpdate.push({ ...w, id: have.id, status: "Open" });
   });
   log.forEach(l => { if (l.status === "Open" && !wantedKeys[l.diffKey]) logToResolve.push({ ...l, status: "Resolved" }); });
 
   const reopened = logToUpdate.length;
-  const sendEmail = toCreate.length + logToCreate.length + reopened > 0;
+  const sendEmail = toCreate.length + logToCreate.length + reopened + gdrSuggestions.length + toCreate.filter(c => c.gdrId).length > 0;
+  const review = logToCreate.length + reopened;
   const subjectParts = [
     toCreate.length ? `${toCreate.length} new ${toCreate.length === 1 ? "activity" : "activities"} added to Submissions` : "",
-    logToCreate.length + reopened ? `${logToCreate.length + reopened} ${logToCreate.length + reopened === 1 ? "item" : "items"} to review` : ""
+    review ? `${review} ${review === 1 ? "item" : "items"} to review` : "",
+    gdrSuggestions.length + toCreate.filter(c => c.gdrId).length ? `${gdrSuggestions.length + toCreate.filter(c => c.gdrId).length} GDR${gdrSuggestions.length + toCreate.filter(c => c.gdrId).length === 1 ? "" : "s"} suggested` : ""
   ].filter(Boolean);
   return {
     venue, sheet: sheet.getName(), fromMonth: fm, rowsRead: parsed.rows.length, months, notes: parsed.notes,
-    rows: parsed.rows.filter(r => r.month >= fm), toCreate, logToCreate, logToUpdate, logToResolve, matched,
+    rows: parsed.rows.filter(r => r.month >= fm), toCreate, toStamp, gdrSuggestions, logToCreate, logToUpdate, logToResolve, matched, settings: SETTINGS,
     sendEmail, emailSubject: `${code} booklet: ${subjectParts.join(", ") || "no changes"}`,
-    emailHtml: emailHtml(code, toCreate, logToCreate.concat(logToUpdate), osLink)
+    emailHtml: emailHtml(code, toCreate, logToCreate.concat(logToUpdate), gdrSuggestions, osLink)
   };
 }
 
@@ -602,8 +737,11 @@ const MATCH_MIN = 0.6;
 function tokens(s: string): string[] {
   const out: string[] = [];
   String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).forEach(w => {
-    if (!w || STOP.indexOf(w) >= 0 || /^\d/.test(w) || w.length < 2) return;
-    (SYN[w] || w).split(" ").forEach(x => { const y = x.length > 3 ? x.replace(/s$/, "") : x; if (out.indexOf(y) < 0) out.push(y); });
+    if (!w || STOP.indexOf(w) >= 0 || SETTINGS.stopWords.indexOf(w) >= 0 || /^\d/.test(w) || w.length < SETTINGS.minWordLength) return;
+    (SYN[w] || w).split(" ").forEach(x => {
+      const y = x.length > 3 ? x.replace(/s$/, "") : x;
+      if (SETTINGS.stopWords.indexOf(y) < 0 && out.indexOf(y) < 0) out.push(y);
+    });
   });
   return out;
 }
@@ -619,6 +757,11 @@ function score(r: BookletRow, e: OsActivity): number {
     s = Math.max(s, 0.9 * m / b.length);
   }
   return s;
+}
+// Key words shared by the booklet row (title and description) and an activity's title: the GDR flow's rule.
+function sharedWords(r: BookletRow, e: OsActivity): number {
+  const a = tokens(`${r.title} ${r.promotion} ${r.description}`), b = tokens(e.title);
+  return b.filter(x => a.indexOf(x) >= 0).length;
 }
 function normText(s: string): string { return String(s || "").toLowerCase().replace(/[^a-z0-9$]+/g, " ").trim(); }
 function similar(a: string, b: string): boolean {
@@ -667,6 +810,7 @@ function createItem(r: BookletRow, code: string): CreateItem {
     memberPriceText: r.memberPrice, regularPriceText: r.regularPrice,
     memberPriceNumber: mp.length === 1 ? String(mp[0]) : "", regularPriceNumber: rp.length === 1 ? String(rp[0]) : "",
     artworkProvided: r.artworkProvided, activityType: shape.type, activityGroup: shape.group, activitySubtype: shape.subtype,
+    gdrId: "", gdrNumber: "",
     sourceNote, descriptionWithSource: [r.description, (mp.length > 1 || rp.length > 1) ? `Prices in the booklet: member ${r.memberPrice || "—"}, regular ${r.regularPrice || "—"}` : "", sourceNote].filter(Boolean).join("\n\n")
   };
 }
@@ -694,7 +838,9 @@ function parseOsActivities(json: string): OsActivity[] {
     appDescription: stripHtml(fieldText(f["AppDescription"])), longDescription: stripHtml(fieldText(f["LongDescription"])),
     description: stripHtml(fieldText(f["Description"])),
     hasArtwork: !!(fieldText(f["EventImageUrl"]) || fieldText(f["Artwork_x0020_File"]) || fieldText(f["ArtworkFile"])),
-    bookletKey: fieldText(f["BookletKey"])
+    bookletKey: fieldText(f["BookletKey"]),
+    // Created from a Jotform GDR (JOB TICKET's Flow A): dated on the artwork deadline, so matched with a date window.
+    fromGdr: !!fieldText(f["JotformSubmissionId"]) || /GDR #/.test(fieldText(f["Description"]))
   }));
 }
 function parseLog(json: string): LogItem[] {
@@ -706,6 +852,40 @@ function parseLog(json: string): LogItem[] {
     osValue: fieldText(f["OSValue"]), activityId: fieldText(f["ActivityId"]), rowNumber: fieldText(f["RowNumber"]),
     updateColumn: fieldText(f["UpdateColumn"]), updateValue: fieldText(f["UpdateValue"]), status: fieldText(f["Status"]) || "Open"
   }));
+}
+// Lookup columns arrive from "Get items" as {Id, Value}, or as <Name>Id / <Name>#Id.
+function lookupId(f: SpItem, name: string): string {
+  const v = f[name];
+  if (v && typeof v === "object") { const o = v as SpChoice & { Id?: number }; if (o.Id) return String(o.Id); }
+  return fieldText(f[name + "Id"] || f[name + "#Id"] || f[name + "LookupId"]);
+}
+function parseGdrs(json: string): Gdr[] {
+  let items: SpItem[] = [];
+  try { items = JSON.parse(json || "[]") as SpItem[]; } catch (e) { items = []; }
+  return (items || []).map(f => ({
+    id: fieldText(f["ID"] || f["Id"] || f["id"]), gdrNumber: fieldText(f["GdrNumber"]), title: fieldText(f["Title"]), venue: fieldText(f["Venue"]),
+    status: fieldText(f["Status"]) || "New", activityId: lookupId(f, "Activity"), suggestedId: lookupId(f, "SuggestedActivity"),
+    dates: ["FirstDraftDue", "FinalVersionDue", "ExpectedDelivery"].map(k => fieldText(f[k]).slice(0, 10)).filter(d => d !== "")
+  }));
+}
+function parseSettings(json: string): Settings {
+  const out: Settings = { minWordLength: 3, stopWords: [], dateWindowDays: 14 };
+  let items: SpItem[] = [];
+  try { items = JSON.parse(json || "[]") as SpItem[]; } catch (e) { items = []; }
+  (items || []).forEach(f => {
+    const key = fieldText(f["Title"]), val = fieldText(f["Value"]).trim();
+    if (key === "Match_MinWordLength" && Number(val) > 0) out.minWordLength = Number(val);
+    if (key === "Match_DateWindowDays" && Number(val) >= 0 && val !== "") out.dateWindowDays = Number(val);
+    if (key === "Match_StopWords") {
+      try { const a = JSON.parse(val) as string[]; if (Array.isArray(a)) out.stopWords = a.map(w => String(w).toLowerCase().trim()).filter(w => w !== ""); }
+      catch (e) { out.stopWords = val.split(/[,\n]/).map(w => w.toLowerCase().trim()).filter(w => w !== ""); }
+    }
+  });
+  return out;
+}
+function addDays(iso: string, n: number): string {
+  const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
 }
 function isArchived(e: OsActivity): boolean {
   return ["Cancelled", "Archive", "Archived"].indexOf(e.status) >= 0 || ["Done", "Cancelled"].indexOf(e.stage) >= 0;
@@ -727,14 +907,15 @@ function slug(s: string): string { return String(s || "").toLowerCase().normaliz
 function uniq(a: string[]): string[] { return a.filter((x, i) => a.indexOf(x) === i); }
 function esc(s: string): string { return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
 function emptyResult(venue: string, fromMonth: string, notes: string[]): BookletResult {
-  return { venue, sheet: "", fromMonth, rowsRead: 0, months: [], notes, rows: [], toCreate: [], logToCreate: [], logToUpdate: [], logToResolve: [], matched: 0, sendEmail: false, emailSubject: "", emailHtml: "" };
+  return { venue, sheet: "", fromMonth, rowsRead: 0, months: [], notes, rows: [], toCreate: [], toStamp: [], gdrSuggestions: [], logToCreate: [], logToUpdate: [], logToResolve: [], matched: 0, settings: SETTINGS, sendEmail: false, emailSubject: "", emailHtml: "" };
 }
-function emailHtml(code: string, created: CreateItem[], review: LogItem[], osLink: string): string {
+function emailHtml(code: string, created: CreateItem[], review: LogItem[], gdrSuggestions: GdrSuggestion[], osLink: string): string {
   const link = osLink ? `${osLink}${osLink.indexOf("?") >= 0 ? "&" : "?"}panel=loaded&tab=booklets` : "";
   const li = (s: string) => `<li>${s}</li>`;
   return [
     `<p>The ${esc(code)} Venue Activation Booklet was checked against the OS.</p>`,
-    created.length ? `<p><strong>${created.length} new ${created.length === 1 ? "activity" : "activities"} added to Submissions</strong> (stage Intake, tagged "From booklet"):</p><ul>${created.map(c => li(`${esc(c.title)} · ${monthLabel(c.month)} · row ${c.rowNumber}`)).join("")}</ul>` : "",
+    created.length ? `<p><strong>${created.length} new ${created.length === 1 ? "activity" : "activities"} added to Submissions</strong> (stage Intake, tagged "From booklet"):</p><ul>${created.map(c => li(`${esc(c.title)} · ${monthLabel(c.month)} · row ${c.rowNumber}${c.gdrNumber ? ` · GDR #${esc(c.gdrNumber)} suggested for it` : ""}`)).join("")}</ul>` : "",
+    gdrSuggestions.length ? `<p><strong>Design requests suggested for existing activities</strong> (confirm in Submissions; nothing is linked until you do):</p><ul>${gdrSuggestions.map(g => li(`GDR #${esc(g.gdrNumber)} ${esc(g.gdrTitle)} → A-${esc(g.activityId)} ${esc(g.activityTitle)}`)).join("")}</ul>` : "",
     review.length ? `<p><strong>${review.length} ${review.length === 1 ? "item" : "items"} to review</strong> (nothing in the OS was changed):</p><ul>${review.map(r => li(`${esc(r.kind)}: ${esc(r.title)}${r.field ? " · " + esc(r.field) : ""}${r.month ? " · " + monthLabel(r.month) : ""}`)).join("")}</ul>` : "",
     link ? `<p><a href="${link}">Open Booklet check in the OS</a></p>` : "",
     `<p style="color:#666">The booklet itself is never changed.</p>`
