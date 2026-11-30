@@ -20,6 +20,7 @@ Tick these off first. Setting up the flows takes about an hour.
 - [ ] **Your Marlin Microsoft 365 account.** You'll build the flows at **make.powerautomate.com**. A normal business licence is enough: everything here uses standard connectors.
 - [ ] **Edit access to the Marketing SharePoint site.** That's the Activities list, Activity Comments, Documents and the new Design Requests list. You already have this if you can edit activities in the OS.
 - [ ] **Create the Design Requests list:** OS → **Admin & Schema** → **Design Requests list (GDRs)** → **Create the Design Requests list**. It should then say "✓ Ready".
+- [ ] **Create the OS Settings list:** OS → **Admin & Schema** → **OS Settings list** → **Create the OS Settings list**. This holds the shared matching rules.
 - [ ] **Create the Jotform Submission ID column on Activities:** OS → **Admin & Schema** → **Proposed SharePoint columns** → **Add missing**. Check that **Jotform Submission ID** is in the list it shows.
 - [ ] **Create a GDR Inbox folder.** In SharePoint, go to **Documents → 00. Marketing OS Files → + New → Folder** and name it `GDR Inbox`. Anything that can't be matched lands here, so nothing is lost.
 - [ ] **Luca's exact email address.** Open one of his emails and copy the sender address. The guide shows `LUCA_EMAIL_HERE` wherever you need it.
@@ -49,6 +50,7 @@ Tick these off first. Setting up the flows takes about an hour.
 | SharePoint site | `https://marlingroupaus.sharepoint.com/sites/MarlinHospitalityMarketing` |
 | Activities list | `Marketing & Activations 2026` |
 | Design Requests list | `Design Requests` |
+| OS Settings list (shared matching rules) | `OS Settings`: columns `Title` (the setting's name), `Value`, `Notes` |
 | Comments list | `Activity Comments` |
 | Job Folders live in | `/Shared Documents/00. Marketing OS Files/00. Marketing Activities/` |
 | GDR Inbox | `/Shared Documents/00. Marketing OS Files/GDR Inbox/` |
@@ -69,7 +71,7 @@ Tick these off first. Setting up the flows takes about an hour.
 | Suggested Activity | `SuggestedActivity` | Lookup to Activities: a **suggested** match, waiting for you |
 | Status | `Status` | Choice: New, Suggested, Linked, In design, Artwork received, Closed |
 
-**Activities columns used:** `Title`, `Venue`, `Start`, `End`, `ActivityType`, `WorkflowStage` (`Intake` shows as Submissions), `Status`, `ActivityGroup`, `ActivitySubtype`, `Description`, `JotformSubmissionId`, `JobFolderURL`, `LinkedArtworkFolderURL`.
+**Activities columns used:** `Title`, `Venue`, `Start`, `End`, `ActivityType`, `WorkflowStage` (`Intake` shows as Submissions), `Status`, `ActivityGroup`, `ActivitySubtype`, `Description`, `JotformSubmissionId`, `JobFolderURL`, `LinkedArtworkFolderURL`, and `BookletKey` (set on activities made or matched by the Venue Activation Booklet check).
 
 **Jotform cells in the email:**
 
@@ -114,27 +116,59 @@ Tick these off first. Setting up the flows takes about an hour.
    - **Subject Filter:** `GDR -`
    - **Include Attachments:** `No`
 
-### A2. Settings (easy to change later)
+### A2. Settings
 
-These five Composes hold the rules. To tune how matching works, or to add a venue code, change them here; nothing else needs rebuilding. Add each one as a **Compose** with the exact name, and **paste as plain text**.
+**The matching rules live in the shared OS Settings list,** so the GDR flow and the Venue Activation Booklet check always follow the same rules:
+- `Match_StopWords`: words that never count as a key word
+- `Match_MinWordLength`: default 3
+- `Match_DateWindowDays`: default 14
 
-4. `Settings_StopWords`: common words that don't count as a matching key word. Add or remove words between the quotes, keeping the commas.
+Create the list in the OS under **Admin & Schema → OS Settings list → Create**. To change a rule, edit its **Value** in that SharePoint list; nothing in either flow needs rebuilding. If a row is missing, the defaults below are used.
 
-    ```json
-    ["the", "and", "for", "with", "new", "night", "nights", "special", "specials", "promo", "promotion", "event", "events", "sunday", "sundays", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "week", "weekly", "month", "monthly", "menu", "poster", "posters", "social", "post", "posts", "artwork", "design", "venue", "bar"]
-    ```
-
-5. `Settings_MinWordLength`: shorter words are ignored when matching titles.
-
-    ```
-    3
-    ```
-
-6. `Settings_DateWindowDays`: how many days either side of an activity's dates a GDR deadline can fall and still count as a match. Set it to `0` to turn date matching off.
+4. **Read the shared settings.**
+   1. Add **Get items** (SharePoint) and rename it `OS_Settings`. **List Name:** `OS Settings`. **Top Count:** `50`.
+   2. Add **Select** (Data Operation) and rename it `Settings_pairs`. **From:** **fx** `body('OS_Settings')?['value']`. Select **Switch Map to text mode** (the small **T** icon) and paste with **fx**:
 
     ```
-    14
+    concat('"', item()?['Title'], '":', item()?['Value'])
     ```
+
+    *What it does:* Turns each OS Settings row into a "key":value pair.
+
+   3. Add a **Compose** named `Settings_map`.
+
+    ```
+    json(concat('{', join(body('Settings_pairs'), ','), '}'))
+    ```
+
+    *What it does:* Joins the pairs into one settings object.
+
+   4. Add a **Compose** named `Settings_StopWords`.
+
+    ```
+    coalesce(outputs('Settings_map')?['Match_StopWords'], json('["the", "and", "for", "with", "new", "night", "nights", "special", "specials", "promo", "promotion", "event", "events", "sunday", "sundays", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "week", "weekly", "month", "monthly", "menu", "poster", "posters", "social", "post", "posts", "artwork", "design", "venue", "bar"]'))
+    ```
+
+    *What it does:* The stop words from OS Settings, or the built-in list if that row is missing.
+
+5. Add a **Compose** named `Settings_MinWordLength`.
+
+    ```
+    coalesce(outputs('Settings_map')?['Match_MinWordLength'], 3)
+    ```
+
+    *What it does:* The minimum word length from OS Settings, or 3.
+
+6. Add a **Compose** named `Settings_DateWindowDays`.
+
+    ```
+    coalesce(outputs('Settings_map')?['Match_DateWindowDays'], 14)
+    ```
+
+    *What it does:* The date window from OS Settings, or 14 days.
+
+
+**The venue codes stay in this flow** (only GDRs use them). Add each of these as a **Compose** with the exact name, and **paste as plain text**.
 
 7. `VenueMap`: the code the form sends → the exact OS venue. **To add a code,** add one line like `"XYZ": "Exact Venue Name",`, spelt exactly like the SharePoint Venue choice. `""` means "no venue" (the request arrives with a warning).
 
@@ -377,18 +411,30 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
     - **Edit in advanced mode**, then paste:
 
     ```
-    @and(not(contains(createArray('Archive','Archived','Cancelled'), coalesce(item()?['Status']?['Value'], ''))), or(greater(length(intersection(body('Keywords'), split(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(toLower(coalesce(item()?['Title'],'')),',',' '),'.',' '),'&',' '),'-',' '),'–',' '),'!',' '),'?',' '),':',' '),'/',' '),'(',' '),')',' '),' '))), 0), if(empty(outputs('First_Draft_date')), false, and(greaterOrEquals(ticks(outputs('First_Draft_date')), ticks(addDays(item()?['Start'], mul(-1, int(outputs('Settings_DateWindowDays')))))), lessOrEquals(ticks(outputs('First_Draft_date')), ticks(addDays(coalesce(item()?['End'], item()?['Start']), int(outputs('Settings_DateWindowDays'))))))), if(empty(outputs('Final_Version_date')), false, and(greaterOrEquals(ticks(outputs('Final_Version_date')), ticks(addDays(item()?['Start'], mul(-1, int(outputs('Settings_DateWindowDays')))))), lessOrEquals(ticks(outputs('Final_Version_date')), ticks(addDays(coalesce(item()?['End'], item()?['Start']), int(outputs('Settings_DateWindowDays'))))))), if(empty(outputs('Expected_Delivery_date')), false, and(greaterOrEquals(ticks(outputs('Expected_Delivery_date')), ticks(addDays(item()?['Start'], mul(-1, int(outputs('Settings_DateWindowDays')))))), lessOrEquals(ticks(outputs('Expected_Delivery_date')), ticks(addDays(coalesce(item()?['End'], item()?['Start']), int(outputs('Settings_DateWindowDays')))))))))
+    @and(not(contains(createArray('Archive','Archived','Cancelled'), coalesce(item()?['Status']?['Value'], ''))), or(greater(length(intersection(body('Keywords'), split(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(toLower(coalesce(item()?['Title'],'')),',',' '),'.',' '),'&',' '),'-',' '),'–',' '),'!',' '),'?',' '),':',' '),'/',' '),'(',' '),')',' '),' '))), 0), if(empty(outputs('First_Draft_date')), false, and(greaterOrEquals(ticks(outputs('First_Draft_date')), ticks(addDays(if(empty(item()?['BookletKey']), item()?['Start'], startOfMonth(item()?['Start'])), mul(-1, int(outputs('Settings_DateWindowDays')))))), lessOrEquals(ticks(outputs('First_Draft_date')), ticks(addDays(if(empty(item()?['BookletKey']), coalesce(item()?['End'], item()?['Start']), addDays(startOfMonth(addToTime(coalesce(item()?['End'], item()?['Start']), 1, 'Month')), -1)), int(outputs('Settings_DateWindowDays'))))))), if(empty(outputs('Final_Version_date')), false, and(greaterOrEquals(ticks(outputs('Final_Version_date')), ticks(addDays(if(empty(item()?['BookletKey']), item()?['Start'], startOfMonth(item()?['Start'])), mul(-1, int(outputs('Settings_DateWindowDays')))))), lessOrEquals(ticks(outputs('Final_Version_date')), ticks(addDays(if(empty(item()?['BookletKey']), coalesce(item()?['End'], item()?['Start']), addDays(startOfMonth(addToTime(coalesce(item()?['End'], item()?['Start']), 1, 'Month')), -1)), int(outputs('Settings_DateWindowDays'))))))), if(empty(outputs('Expected_Delivery_date')), false, and(greaterOrEquals(ticks(outputs('Expected_Delivery_date')), ticks(addDays(if(empty(item()?['BookletKey']), item()?['Start'], startOfMonth(item()?['Start'])), mul(-1, int(outputs('Settings_DateWindowDays')))))), lessOrEquals(ticks(outputs('Expected_Delivery_date')), ticks(addDays(if(empty(item()?['BookletKey']), coalesce(item()?['End'], item()?['Start']), addDays(startOfMonth(addToTime(coalesce(item()?['End'], item()?['Start']), 1, 'Month')), -1)), int(outputs('Settings_DateWindowDays')))))))))
     ```
 
-    *What it does:* From the open activities at this venue, keeps those that aren't archived or cancelled AND either share a key word with the GDR title OR have a GDR deadline within Settings_DateWindowDays of the activity's dates.
+    *What it does:* From the open activities at this venue (including ones made from a venue booklet), keeps those that aren't archived or cancelled AND either share a key word with the GDR title OR have a GDR deadline within Settings_DateWindowDays of the activity's dates (for booklet activities, of the activity's whole month).
+
+
+    Then add another **Filter array** and rename it `Booklet_matches`. It prefers activities that came from a venue booklet.
+
+    - **From:** **fx** `body('Matches')`
+    - **Edit in advanced mode**, then paste:
+
+    ```
+    @not(empty(item()?['BookletKey']))
+    ```
+
+    *What it does:* Of those, the ones that came from a venue booklet. They're preferred, so a GDR that arrives after the booklet suggests the booklet's activity.
 
 39. Add a **Compose** named `Match_ID`.
 
     ```
-    if(empty(body('Matches')), '', string(first(body('Matches'))?['ID']))
+    if(empty(body('Booklet_matches')), if(empty(body('Matches')), '', string(first(body('Matches'))?['ID'])), string(first(body('Booklet_matches'))?['ID']))
     ```
 
-    *What it does:* The ID of the best (first) matching activity, or blank if none matched.
+    *What it does:* The activity to suggest: a booklet match if there is one, otherwise the first match, otherwise blank.
 
 40. Add a **Condition**: **fx** `empty(outputs('Match_ID'))` **is equal to** **fx** `false`.
     - **In "True" (a likely match), suggest it only.** Add **Update item** on `Design Requests`:
@@ -643,7 +689,7 @@ Run this whenever you want to pull in GDR emails that arrived before Flow A exis
 
 1. **+ Create → Instant cloud flow.** Name it `GDR catch-up`, choose **Manually trigger a flow**, and select **Create**.
 2. On the trigger, select **+ Add an input → Date**, and name it `Since date`.
-3. **Copy the five settings Composes** from Flow A (`Settings_StopWords`, `Settings_MinWordLength`, `Settings_DateWindowDays`, `VenueMap`, `VenueNotes`) into this flow, at the top.
+3. **Copy Flow A's settings steps** into this flow, at the top: `OS_Settings`, `Settings_pairs`, `Settings_map`, `Settings_StopWords`, `Settings_MinWordLength`, `Settings_DateWindowDays`, `VenueMap` and `VenueNotes`.
 4. Add **Initialize variable**: **Name** `Window_start`, **Type** `String`, **Value** **fx** `triggerBody()?['date']`. If your input is named differently, pick **Since date** from Dynamic content instead.
 5. Add **Do until** (Control).
    - **Condition:** **fx** `greaterOrEquals(variables('Window_start'), formatDateTime(utcNow(),'yyyy-MM-dd'))` **is equal to** **fx** `true`
@@ -680,6 +726,12 @@ Run this whenever you want to pull in GDR emails that arrived before Flow A exis
 - **New:** a GDR has been logged, and nothing has been decided yet.
 - **Suggested:** the flow found an open activity that is **probably** the same job: same venue, plus a shared key word in the title or close dates. It has **not** linked them. A suggestion is a hint only.
 - **Linked:** the GDR belongs to an activity. Luca's artwork for it goes into that activity's Job Folder, under **GDR <number>**.
+
+**GDR ↔ Booklet:** a promotion can arrive both as a Jotform GDR and as a row in a venue's **Venue Activation Booklet**. The booklet check is a separate flow that creates activities marked "From booklet". Either way, it should end up as **one** activity: **whichever arrives first creates the activity, and the other attaches to it.**
+- **GDR first:** the GDR creates the activity. When the booklet check later finds the same promotion, it attaches its booklet row to that activity instead of making another.
+- **Booklet first:** the booklet's activity already exists. When the GDR arrives, Flow A **suggests** that activity; booklet activities are preferred, and checked against their whole month. You select **Link** in Submissions.
+- **Neither side links on its own.** When the match is unclear, you get a suggestion or a "Possible match" check to decide.
+- **The same rules on both sides:** both use the OS Settings list (stop words, minimum word length, date window).
 
 **When to Link and when to keep separate:**
 - **Link** (accept the suggestion) when the GDR is extra artwork for something already planned. For example, a poster request for an event already in the calendar.
@@ -763,6 +815,7 @@ Results on that sample. The test used four open activities at Whitfords:
 | `Title_clean` | `oyster sundays   bubbles` |
 | `Keywords` | `["oyster","bubbles"]` |
 | `Matches` | `["11 Oyster Sundays","12 Christmas Menu Launch"]` |
+| `Booklet_matches` | `[]` |
 | `Match_ID` | `11` |
 
 Other cases tested:
@@ -782,8 +835,11 @@ Other cases tested:
 | A Compose is blank | That field was empty, or its cell number differs | Check **View message source** for `id="value_…"`, and change the number in that formula |
 | No venue, and the description starts "⚠ Venue code '…' not recognised" | The code isn't in `VenueMap`, or it's a placeholder (RC, BV) | Add or fill in one line in `VenueMap` (step 7), and set the venue by hand this time |
 | Create item fails on Venue being required | The Venue column is set as required in SharePoint | In `VenueMap`, use `"All Venues"` instead of `""` for that code |
-| Too many suggestions | Common words are counting as key words | Add them to `Settings_StopWords` (step 4), or lower `Settings_DateWindowDays` (step 6) |
-| Too few suggestions | The window or word rules are too strict | Raise `Settings_DateWindowDays`, or lower `Settings_MinWordLength` to `3` |
+| Too many suggestions | Common words are counting as key words | Add them to **Match_StopWords** in the **OS Settings** list, or lower **Match_DateWindowDays** |
+| Too few suggestions | The window or word rules are too strict | Raise **Match_DateWindowDays** in OS Settings, or lower **Match_MinWordLength** |
+| Flow A fails at `Settings_map` | A Value in OS Settings isn't valid: a word list needs `["…","…"]` and numbers need no quotes | Fix the Value in the OS Settings list. Admin & Schema shows the current values. |
+| "Get items" on OS Settings fails | The list doesn't exist yet | **Admin & Schema → OS Settings list → Create** |
+| A GDR made a new activity although the booklet already had one | The booklet activity's title and month didn't match closely enough | Use **Merge into…** on the extra activity, or add the GDR to the booklet's activity with **Link to another…** |
 | A GDR was linked to the wrong activity | The wrong activity was picked | Change its **Activity** in the Design Requests list |
 | Luca's files are in GDR Inbox/<number> | The GDR isn't linked yet (still New or Suggested) | Link it, then move the files into the activity's **Job Folder → GDR <number>** |
 | Luca's files are in GDR Inbox/Unmatched | His email had no quoted Jotform email, no `[A-…]` and no matching subject | Ask him to reply to the GDR email, and move the files by hand this time |

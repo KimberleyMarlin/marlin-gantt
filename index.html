@@ -1971,6 +1971,7 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
       <div id="schemaChoiceChecks" style="margin-top:16px"></div>
       <div id="schemaStageCleanup" style="margin-top:16px"></div>
       <div id="schemaDesignRequests" style="margin-top:16px"></div>
+      <div id="schemaOsSettings" style="margin-top:16px"></div>
       <div class="card" style="margin-top:16px">
         <div class="card-h"><span class="card-title">Add a column to any list</span></div>
         <div class="card-body">
@@ -16369,6 +16370,7 @@ async function renderSchemaTools(forceRefresh){
     await renderSchemaChoiceChecks(token);
     renderStageCleanup();
     renderDesignRequestsSetup();
+    renderOsSettingsSetup();
   }catch(e){
     gapsEl.innerHTML=`<div class="card"><div class="card-body" style="padding:20px;color:var(--red)">Could not check columns: ${escapeAttr(e.message)}</div></div>`;
   }
@@ -16484,6 +16486,84 @@ async function createDesignRequestsList(btn){
   await renderDesignRequestsSetup();
   const m=document.getElementById('designRequestsSetupMsg');
   if(m){m.textContent=failures.length?`Some steps failed: ${failures.join(' · ')}`:'✓ Design Requests list ready.';m.className=failures.length?'form-msg err':'form-msg ok';}
+}
+
+// ═══ OS Settings list ═══
+// Shared settings read by the Power Automate flows (GDR Flow A and the Venue Activation Booklet
+// check), so both match activities by the same rules. One row per setting: Title = key, Value =
+// JSON (a number or an array), Notes = plain-English help. Owned here; flows read it by name.
+const OS_SETTINGS_LIST_NAME='OS Settings';
+const OS_SETTINGS_DEFAULTS=[
+  {key:'Match_StopWords',value:JSON.stringify(["the", "and", "for", "with", "new", "night", "nights", "special", "specials", "promo", "promotion", "event", "events", "sunday", "sundays", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "week", "weekly", "month", "monthly", "menu", "poster", "posters", "social", "post", "posts", "artwork", "design", "venue", "bar"]),notes:'Common words that never count as a matching key word between a GDR or booklet row and an activity title. A JSON list: keep the square brackets, quotes and commas, e.g. ["the","and","night"].'},
+  {key:'Match_MinWordLength',value:'3',notes:'Title words shorter than this are ignored when matching (3 keeps short words like IPA, NYE, BBQ).'},
+  {key:'Match_DateWindowDays',value:'14',notes:'How many days either side of an activity\'s dates a GDR deadline or booklet date can fall and still suggest a match. 0 turns date matching off.'},
+];
+let OS_SETTINGS_LIST_ID='';
+async function resolveListIdByName(name,token){
+  const norm=v=>String(v||'').toLowerCase().replace(/\s+/g,'');
+  let next=`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists?$select=id,displayName,name&$top=200`;
+  while(next){
+    const res=await fetch(next,{headers:{Authorization:'Bearer '+token}});
+    if(!res.ok)throw new Error('could not read the site\'s lists (HTTP '+res.status+')');
+    const data=await res.json();
+    const hit=(data.value||[]).find(l=>norm(l.displayName)===norm(name)||norm(l.name)===norm(name));
+    if(hit)return hit.id;
+    next=data['@odata.nextLink']||'';
+  }
+  return'';
+}
+async function renderOsSettingsSetup(){
+  const el=document.getElementById('schemaOsSettings');if(!el)return;
+  let rows=[],missingCols=[],err='';
+  try{
+    const token=await getToken();
+    OS_SETTINGS_LIST_ID=OS_SETTINGS_LIST_ID||await resolveListIdByName(OS_SETTINGS_LIST_NAME,token);
+    if(OS_SETTINGS_LIST_ID){
+      const cols=await fetchListColumnsRaw(OS_SETTINGS_LIST_ID,token);
+      missingCols=['Value','Notes'].filter(n=>!cols.some(c=>c.name===n));
+      rows=await fetchGraphItems(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${OS_SETTINGS_LIST_ID}/items?expand=fields&$top=200`,token);
+    }
+  }catch(e){err=e.message;}
+  const have=new Set(rows.map(r=>String(r.fields?.Title||'')));
+  const missingRows=OS_SETTINGS_DEFAULTS.filter(d=>!have.has(d.key));
+  const valueOf=k=>rows.find(r=>r.fields?.Title===k)?.fields?.Value;
+  el.innerHTML=`<div class="card"><div class="card-h"><span class="card-title">OS Settings list (shared matching rules)</span></div><div class="card-body" style="padding:14px 16px">
+    <div class="u-meta" style="margin-bottom:8px">Rules the Power Automate flows use to suggest which activity a GDR or booklet row belongs to. Both the GDR flow and the booklet check read this list, so change a rule here once and both follow it. Edit values in the SharePoint list.</div>
+    ${err?`<div class="form-msg err">${escapeAttr(err)}</div>`
+      :!OS_SETTINGS_LIST_ID?`<div style="font-size:13px;margin-bottom:10px">The <strong>OS Settings</strong> list doesn't exist yet.</div><button class="btn btn-p" onclick="createOsSettingsList(this)">Create the OS Settings list</button>`
+      :(missingCols.length||missingRows.length)?`<div style="font-size:13px;margin-bottom:10px">The list exists, but ${[missingCols.length?`column${missingCols.length>1?'s':''} ${missingCols.join(', ')}`:'',missingRows.length?`setting${missingRows.length>1?'s':''} ${missingRows.map(r=>r.key).join(', ')}`:''].filter(Boolean).join(' and ')} ${missingCols.length+missingRows.length>1?'are':'is'} missing.</div><button class="btn btn-p" onclick="createOsSettingsList(this)">Add what's missing (with default values)</button>`
+      :`<div style="font-size:13px">✓ Ready. Current values: ${OS_SETTINGS_DEFAULTS.map(d=>`<div class="u-meta"><strong>${d.key}</strong>: ${escapeAttr(String(valueOf(d.key)??'').slice(0,160))}</div>`).join('')}</div>`}
+    <div id="osSettingsMsg" class="form-msg"></div></div></div>`;
+}
+async function createOsSettingsList(btn){
+  if(!canAccessPanel('schema'))return;
+  if(!OS_SETTINGS_LIST_ID&&!confirm(`Create the SharePoint list "${OS_SETTINGS_LIST_NAME}" with columns Value and Notes, and these settings?\n\n${OS_SETTINGS_DEFAULTS.map(d=>'• '+d.key+' = '+(d.value.length>60?d.value.slice(0,60)+'…':d.value)).join('\n')}`))return;
+  btn.disabled=true;btn.textContent='Working…';
+  const failures=[];
+  try{
+    const token=await getToken(true);
+    if(!OS_SETTINGS_LIST_ID){
+      const res=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({displayName:OS_SETTINGS_LIST_NAME,list:{template:'genericList'}})});
+      if(!res.ok)throw new Error('Could not create the list: HTTP '+res.status+' '+(await res.text()).substring(0,200));
+      OS_SETTINGS_LIST_ID=(await res.json()).id;
+    }
+    const cols=(await fetchListColumnsRaw(OS_SETTINGS_LIST_ID,token)).map(c=>c.name);
+    for(const def of [{name:'Value',displayName:'Value',text:{allowMultipleLines:true}},{name:'Notes',displayName:'Notes',text:{allowMultipleLines:true}}]){
+      if(cols.includes(def.name))continue;
+      const r=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${OS_SETTINGS_LIST_ID}/columns`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(def)});
+      if(!r.ok)failures.push(`${def.displayName}: HTTP ${r.status}`);
+    }
+    const items=await fetchGraphItems(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${OS_SETTINGS_LIST_ID}/items?expand=fields&$top=200`,token);
+    const have=new Set(items.map(r=>String(r.fields?.Title||'')));
+    for(const d of OS_SETTINGS_DEFAULTS){
+      if(have.has(d.key))continue; // never overwrite a value already set
+      const r=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${OS_SETTINGS_LIST_ID}/items`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({fields:{Title:d.key,Value:d.value,Notes:d.notes}})});
+      if(!r.ok)failures.push(`${d.key}: HTTP ${r.status}`);
+    }
+  }catch(e){failures.push(e.message);}
+  await renderOsSettingsSetup();
+  const m=document.getElementById('osSettingsMsg');
+  if(m){m.textContent=failures.length?`Some steps failed: ${failures.join(' · ')}`:'✓ OS Settings ready.';m.className=failures.length?'form-msg err':'form-msg ok';}
 }
 
 // Design Requests in the OS (GDR PR 2): loading, linking, and showing them on activities.
@@ -16724,6 +16804,7 @@ async function addMissingSchemaChoices(listKey,name){
     await renderSchemaChoiceChecks(token);
     renderStageCleanup();
     renderDesignRequestsSetup();
+    renderOsSettingsSetup();
   }catch(e){alert('Could not update choices: '+e.message);}
 }
 async function createSchemaColumn(){
