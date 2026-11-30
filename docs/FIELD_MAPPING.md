@@ -51,3 +51,21 @@ The admin-only HTML importer accepts reviewed CSV rows and creates the required 
 ## Still requiring a live SharePoint schema check
 
 The Hub retries activity creation after removing optional fields that SharePoint rejects. That prevents a whole submission failing, but it does not prove every optional column exists. The next authenticated test should submit one controlled record containing every conditional section, note any fields the success message says were skipped, and compare those names with the list column output.
+
+## Design Requests list (GDRs)
+
+Created from **Admin & Schema → Design Requests list (GDRs)**. The OS finds it by name (`LIST_IDS.designRequests`, resolved at sign-in). It's written by the Power Automate flows in `docs/GDR_AUTOMATION.md`. One activity can have many design requests.
+
+| Column | Internal name | Type | Notes |
+|---|---|---|---|
+| Title | `Title` | Text | The GDR's project title |
+| GDR Number | `GdrNumber` | Text, indexed, unique | The Jotform submission ID. Used to update instead of duplicate. |
+| Venue | `Venue` | Choice | Same choices as Activities. Mapped from the form's venue code. |
+| Venue Code | `VenueCode` | Text | The code the form sent, e.g. WBC |
+| Requester Name / Email | `RequesterName`, `RequesterEmail` | Text | |
+| Details / Content | `Details`, `Content` | Multi-line text | |
+| First Draft Due / Final Version Due / Expected Delivery | `FirstDraftDue`, `FinalVersionDue`, `ExpectedDelivery` | Date | |
+| Received Date | `ReceivedDate` | Date and time | When the Jotform email arrived |
+| Activity | `Activity` | Lookup → Activities | The linked activity |
+| Suggested Activity | `SuggestedActivity` | Lookup → Activities | A suggested match, never linked automatically |
+| Status | `Status` | Choice | New, Suggested, Linked, In design, Artwork received, Closed |
