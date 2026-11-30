@@ -37,7 +37,10 @@ Tick these off first. Setting up the flows takes about an hour.
 | **A-1234** reference on every activity, plus **GDR #<number>** where it came from Jotform | Activity header, Submissions and Pipeline cards, Queues. Search finds `A-1234`, `GDR #…` or a bare GDR number. |
 | **Design Requests list setup** | **Admin & Schema → Design Requests list (GDRs)**: creates the list, or adds missing columns, in one click |
 | **✉ Request artwork**, **Artwork received**, Go Live artwork check | As before: activity Design section and Queues |
-| **Coming in the next OS update** | In Submissions, a **Design requests** section listing New and Suggested GDRs with **Link**, **Keep separate** and **Link to another…**. Each activity page lists its linked GDRs. A **Merge into…** action on activities. Until then, see "Linking & merging" for how to do it in SharePoint. |
+| **Design requests in Submissions** | A **Design requests** section at the top of Submissions lists New, Suggested and unlinked GDRs. Each has **Link** (accept the suggestion), **Keep separate** (make a new activity for it) and **Link to another…** (pick an activity, nearby ones at the same venue first). Approvers only. |
+| **GDRs on each activity** | The activity page lists its linked GDRs (number, requester, deadlines, status), and its header shows all its GDR numbers |
+| **Design deadline** | When you approve, the design job ticket's due date defaults to the **earliest Final Version** date across the activity's GDRs. ✉ Request artwork lists every linked GDR with its dates. |
+| **Coming in a later OS update** | **Merge into…** on activities (see "Linking & merging") |
 
 ## Names to use
 
@@ -637,10 +640,7 @@ Run this whenever you want to pull in GDR emails that arrived before Flow A exis
 - **Link to another…** when the suggestion is wrong, but a different activity is right.
 - **One activity can have many GDRs**, e.g. a poster request and a social tiles request for the same event.
 
-**Until the OS buttons arrive** (next update), do it in SharePoint:
-1. Open the **Design Requests** list and select the GDR.
-2. **To link it:** set **Activity** to the right activity, and **Status** to `Linked`.
-3. **To keep it separate:** create the activity in the OS (**＋ Submit**), then set the GDR's **Activity** to that new activity.
+**Where to do it:** in the OS, go to **Submissions → Design requests**. Each GDR waiting for a decision has the three buttons. Linking never changes the GDR's status to "In design": you set that yourself in the Design Requests list when work starts. Once a GDR is linked it leaves that section. To move it to a different activity later, change its **Activity** in the Design Requests list.
 
 **Merge (coming in a later OS update):**
 - **What it's for:** two activities that turn out to be the same thing can be merged.
@@ -727,7 +727,7 @@ Other cases tested:
 | Create item fails on Venue being required | The Venue column is set as required in SharePoint | In `VenueMap`, use `"All Venues"` instead of `""` for that code |
 | Too many suggestions | Common words are counting as key words | Add them to `Settings_StopWords` (step 4), or lower `Settings_DateWindowDays` (step 6) |
 | Too few suggestions | The window or word rules are too strict | Raise `Settings_DateWindowDays`, or lower `Settings_MinWordLength` to `3` |
-| A GDR was linked to the wrong activity | It was linked by hand, or created separately | Change its **Activity** in Design Requests (or with the OS buttons, once they arrive) |
+| A GDR was linked to the wrong activity | The wrong activity was picked | Change its **Activity** in the Design Requests list |
 | Luca's files are in GDR Inbox/<number> | The GDR isn't linked yet (still New or Suggested) | Link it, then move the files into the activity's **Job Folder → GDR <number>** |
 | Luca's files are in GDR Inbox/Unmatched | His email had no quoted Jotform email, no `[A-…]` and no matching subject | Ask him to reply to the GDR email, and move the files by hand this time |
 | His signature logo got saved | It came as a normal attachment over 20KB | Raise `20000` in step 15 (e.g. `60000`) |
