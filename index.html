@@ -1970,6 +1970,7 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
       <div id="schemaKnownGaps"></div>
       <div id="schemaChoiceChecks" style="margin-top:16px"></div>
       <div id="schemaStageCleanup" style="margin-top:16px"></div>
+      <div id="schemaDesignRequests" style="margin-top:16px"></div>
       <div class="card" style="margin-top:16px">
         <div class="card-h"><span class="card-title">Add a column to any list</span></div>
         <div class="card-body">
@@ -2840,6 +2841,9 @@ const SP_SITE='marlingroupaus.sharepoint.com,9932d19c-c701-44f9-9aa6-f6e64e2be3e
 // To find: go to list → Settings → the URL contains the list GUID
 const LIST_IDS={
   campaigns:'269191b2-47c7-4c0c-94bb-52c25ecb467f',
+  // "Design Requests" (GDRs from Jotform, docs/GDR_AUTOMATION.md). Created from Admin & Schema and
+  // found by its name at sign-in (resolveDesignRequestsList), so no GUID needs pasting here.
+  designRequests:'',
   // Team Work must use its own shared list. Never point this at Kimberley's private My Tasks list.
   // Confirmed via the list's own Settings URL on 2026-10-05 — this is "Tasks & Job Tickets".
   myTasks:'8dd02125-2a69-40a8-bb33-1a9d75d8b404',
@@ -5510,6 +5514,7 @@ function updateAdminImportVisibility(){
 
 async function loadAll(){
   await loadCampaignSchemaAndLookups();
+  await resolveDesignRequestsList();
   await loadCampaigns();
   await loadTasks();
   if(canAccessPanel('personaltasks'))await loadPersonalTasks();
@@ -16352,6 +16357,7 @@ async function renderSchemaTools(forceRefresh){
     gapsEl.innerHTML=`<div class="card"><div class="card-h"><span class="card-title">Proposed SharePoint columns</span>${readyCount?`<span class="card-act" onclick="toggleSchemaShowReadyColumns()">${_schemaShowReadyColumns?'Hide ready columns':`Show ${readyCount} ready column${readyCount===1?'':'s'}`} →</span>`:''}</div><div class="card-body" style="overflow:auto"><div style="min-width:760px">${displayRows.length?`<div style="display:grid;grid-template-columns:1.35fr 1fr 1fr .65fr 1.7fr .55fr;gap:8px;padding:8px 10px;border-bottom:1px solid var(--border);font-size:10px;font-weight:800;text-transform:uppercase;color:var(--text3)"><span>List</span><span>Field</span><span>Internal name</span><span>Type</span><span>Purpose</span><span>Status</span></div>${displayRows.map(r=>`<div style="display:grid;grid-template-columns:1.35fr 1fr 1fr .65fr 1.7fr .55fr;gap:8px;padding:9px 10px;border-bottom:1px solid var(--border);font-size:11px;align-items:start"><strong>${escapeAttr(r.listLabel)}</strong><span>${escapeAttr(r.displayName)}</span><code>${escapeAttr(r.name)}</code><span>${escapeAttr(r.type)}</span><span style="color:var(--text2)">${escapeAttr(r.purpose)}</span><strong style="color:${r.exists?'#4a6e3e':'var(--gold)'}">${r.exists?'Ready':'Missing'}</strong></div>`).join('')}`:`<div style="padding:20px;text-align:center;color:var(--text3);font-size:12px">All proposed columns already exist — nothing missing.</div>`}</div>${missing.length?`<div style="padding:12px"><button class="btn btn-p" onclick="createKnownSchemaGaps()">Review &amp; create ${missing.length} missing column${missing.length===1?'':'s'}</button></div>`:''}</div></div>`;
     await renderSchemaChoiceChecks(token);
     renderStageCleanup();
+    renderDesignRequestsSetup();
   }catch(e){
     gapsEl.innerHTML=`<div class="card"><div class="card-body" style="padding:20px;color:var(--red)">Could not check columns: ${escapeAttr(e.message)}</div></div>`;
   }
@@ -16378,6 +16384,87 @@ async function createKnownSchemaGaps(){
 // Separate from the gaps list above — these are EXISTING Choice columns that need specific values
 // present (SCHEMA_CHOICE_ENSURE), not columns that need creating. Needs the full column definition
 // (choice.choices), not the lightweight name-only list fetchListColumnsRaw already cached.
+// ═══ Design Requests list (GDRs) ═══
+// One row per Jotform Graphic Design Request, keyed on GdrNumber (the Jotform submission ID).
+// Written by the Power Automate flows in docs/GDR_AUTOMATION.md; one activity can have many GDRs.
+const DESIGN_REQUESTS_LIST_NAME='Design Requests';
+const DESIGN_REQUEST_STATUSES=['New','Suggested','Linked','In design','Artwork received','Closed'];
+function designRequestColumns(){
+  const venues=['The Left Bank','The Ravenswood','Whitfords Brewing Co','Hotel Darwin','Mustang Bar','Beerland Brewing','All Venues'];
+  const look=(name,displayName)=>({name,displayName,lookup:{listId:LIST_IDS.campaigns,columnName:'Title'}});
+  return[
+    {name:'GdrNumber',displayName:'GDR Number',text:{allowMultipleLines:false,maxLength:40},indexed:true,enforceUniqueValues:true},
+    {name:'Venue',displayName:'Venue',choice:{choices:venues,displayAs:'dropDownMenu',allowTextEntry:false}},
+    {name:'VenueCode',displayName:'Venue Code',text:{}},
+    {name:'RequesterName',displayName:'Requester Name',text:{}},
+    {name:'RequesterEmail',displayName:'Requester Email',text:{}},
+    {name:'Details',displayName:'Details',text:{allowMultipleLines:true}},
+    {name:'Content',displayName:'Content',text:{allowMultipleLines:true}},
+    {name:'FirstDraftDue',displayName:'First Draft Due',dateTime:{displayAs:'default',format:'dateOnly'}},
+    {name:'FinalVersionDue',displayName:'Final Version Due',dateTime:{displayAs:'default',format:'dateOnly'}},
+    {name:'ExpectedDelivery',displayName:'Expected Delivery',dateTime:{displayAs:'default',format:'dateOnly'}},
+    {name:'ReceivedDate',displayName:'Received Date',dateTime:{displayAs:'default',format:'dateTime'}},
+    look('Activity','Activity'),
+    look('SuggestedActivity','Suggested Activity'),
+    {name:'Status',displayName:'Status',choice:{choices:DESIGN_REQUEST_STATUSES,displayAs:'dropDownMenu',allowTextEntry:false},defaultValue:{value:'New'}},
+  ];
+}
+let DESIGN_REQUESTS_COLUMNS_FOUND=null; // names present on the live list, once checked
+async function resolveDesignRequestsList(){
+  if(LIST_IDS.designRequests||!isAuthed||isPreviewMode)return LIST_IDS.designRequests;
+  try{
+    const token=await getToken();
+    const res=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists?$select=id,displayName&$filter=displayName eq '${DESIGN_REQUESTS_LIST_NAME}'`,{headers:{Authorization:'Bearer '+token}});
+    if(res.ok){const data=await res.json();const hit=(data.value||[]).find(l=>l.displayName===DESIGN_REQUESTS_LIST_NAME);if(hit)LIST_IDS.designRequests=hit.id;}
+  }catch(e){console.warn('Design Requests list lookup failed:',e);}
+  return LIST_IDS.designRequests;
+}
+async function renderDesignRequestsSetup(){
+  const el=document.getElementById('schemaDesignRequests');if(!el)return;
+  await resolveDesignRequestsList();
+  let missing=[];
+  if(LIST_IDS.designRequests){
+    try{
+      const token=await getToken();
+      const cols=await fetchListColumnsRaw(LIST_IDS.designRequests,token);
+      DESIGN_REQUESTS_COLUMNS_FOUND=cols.map(c=>c.name);
+      missing=designRequestColumns().filter(d=>!cols.some(c=>c.name===d.name||c.displayName===d.displayName));
+    }catch(e){missing=[];console.warn(e);}
+  }
+  const exists=!!LIST_IDS.designRequests;
+  el.innerHTML=`<div class="card"><div class="card-h"><span class="card-title">Design Requests list (GDRs)</span></div><div class="card-body" style="padding:14px 16px">
+    <div class="u-meta" style="margin-bottom:8px">One row per Jotform Graphic Design Request, filled in by the Power Automate flows in the GDR guide. One activity can have many design requests.</div>
+    ${!exists?`<div style="font-size:13px;margin-bottom:10px">The <strong>Design Requests</strong> list doesn't exist yet.</div><button class="btn btn-p" onclick="createDesignRequestsList(this)">Create the Design Requests list</button>`
+      :missing.length?`<div style="font-size:13px;margin-bottom:10px">The list exists, but ${missing.length} column${missing.length===1?' is':'s are'} missing: ${missing.map(c=>escapeAttr(c.displayName)).join(', ')}.</div><button class="btn btn-p" onclick="createDesignRequestsList(this)">Add the missing columns</button>`
+      :`<div style="font-size:13px">✓ Ready: the list and all ${designRequestColumns().length} columns exist.</div>`}
+    <div id="designRequestsSetupMsg" class="form-msg"></div></div></div>`;
+}
+async function createDesignRequestsList(btn){
+  if(!canAccessPanel('schema'))return;
+  const msg=document.getElementById('designRequestsSetupMsg');
+  const defs=designRequestColumns();
+  if(!LIST_IDS.designRequests&&!confirm(`Create the SharePoint list "${DESIGN_REQUESTS_LIST_NAME}" with these columns?\n\n${defs.map(d=>'• '+d.displayName).join('\n')}\n\nGDR Number is set to unique, so the same Jotform request can never be added twice.`))return;
+  btn.disabled=true;btn.textContent='Working…';
+  const failures=[];
+  try{
+    const token=await getToken(true);
+    if(!LIST_IDS.designRequests){
+      const res=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({displayName:DESIGN_REQUESTS_LIST_NAME,list:{template:'genericList'}})});
+      if(!res.ok)throw new Error('Could not create the list: HTTP '+res.status+' '+(await res.text()).substring(0,200));
+      LIST_IDS.designRequests=(await res.json()).id;
+    }
+    const existing=(await fetchListColumnsRaw(LIST_IDS.designRequests,token)).map(c=>c.name);
+    for(const def of defs){
+      if(existing.includes(def.name))continue;
+      const res=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${LIST_IDS.designRequests}/columns`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(def)});
+      if(!res.ok)failures.push(`${def.displayName}: HTTP ${res.status} ${(await res.text()).substring(0,160)}`);
+    }
+  }catch(e){failures.push(e.message);}
+  await renderDesignRequestsSetup();
+  const m=document.getElementById('designRequestsSetupMsg');
+  if(m){m.textContent=failures.length?`Some steps failed: ${failures.join(' · ')}`:'✓ Design Requests list ready.';m.className=failures.length?'form-msg err':'form-msg ok';}
+}
+
 // One-off clean-up for the five-stage change: activities still stored as In Build or Ready for
 // Live already display as Planning / Review (normaliseStage), but SharePoint keeps the old value
 // until this rewrites it. Shows the counts first; changes nothing until the button is pressed.
@@ -16454,6 +16541,7 @@ async function addMissingSchemaChoices(listKey,name){
     alert(`${name} now includes: ${merged.join(', ')}`);
     await renderSchemaChoiceChecks(token);
     renderStageCleanup();
+    renderDesignRequestsSetup();
   }catch(e){alert('Could not update choices: '+e.message);}
 }
 async function createSchemaColumn(){

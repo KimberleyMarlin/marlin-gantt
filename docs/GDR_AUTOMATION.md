@@ -1,30 +1,43 @@
-# GDR automation: Jotform request → activity → Job Folder → Luca's artwork filed
+# GDR automation: Jotform email → Design Request → activity → Luca's artwork filed
 
-Written 27 Nov 2026, and updated the same day for how GDRs actually arrive. It uses **Jotform's own SharePoint integration** for intake, and **one Power Automate flow using standard connectors only** for filing artwork. It needs no premium Power Automate licence and no Claude usage.
+Updated 30 Nov 2026. This uses **Power Automate with standard connectors only** (Office 365 Outlook, SharePoint, Content Conversion), so there's no premium licence, no admin consent and no Claude usage. You set it up once by clicking through Power Automate. Every formula below is ready to copy and paste, and was tested on a sample Jotform email before being written here.
 
-How GDRs work today:
-- Venue managers and staff fill in a **Jotform** Graphic Design Request.
-- Kim is copied on the notification emails.
-- **Luca** (design) is the only person who sends artwork back.
+## What it does
 
-## The flow at a glance
+1. **A venue manager submits the GDR Jotform.** Jotform emails you the response from `noreply@formresponse.com`, with a subject starting `GDR -`.
+2. **Flow A** reads the email and logs it in a new SharePoint list, **Design Requests**: one row per GDR, keyed on the GDR number (the Jotform submission ID). If that GDR is already logged, it updates the row instead. It never duplicates.
+3. **Flow A looks for an activity this GDR probably belongs to.** That's an open activity at the same venue whose title shares a key word with the GDR, or whose dates are within 14 days of a GDR deadline.
+   - **If it finds one,** it only **suggests** it: the GDR's status becomes **Suggested**. It does **not** create an activity, and it **never links automatically**. You decide (see "Linking & merging").
+   - **If it finds none,** it creates a new activity in **Submissions** and links the GDR to it: the status becomes **Linked**.
+4. **You approve the activity in the OS as usual.** Job tickets are created, and the Job Folder flow makes its folder.
+5. **Luca replies with the artwork attached.** **Flow B** finds the GDR from the quoted Jotform email in his reply, then saves the files into the linked activity's Job Folder, in a subfolder called **GDR <number>**. It sets the GDR to **Artwork received**, marks the activity **Artwork received**, and posts a note on it.
+6. **The Catch-up flow** processes older GDR emails from a date you choose. It's safe to run more than once, because it skips GDRs that are already logged.
 
-1. **A venue manager submits the GDR Jotform.** Jotform adds a row to the Activities list straight away (stage Submissions) with the **Jotform Submission ID**. It can also save the uploaded files and the submission PDF to `GDR Inbox/<submission ID>`.
-2. **Jotform's notification email** goes to Luca and Kim, with the subject `GDR #<submission ID> – <venue> – <title>`.
-3. **Kim approves the activity in the OS.** Job tickets are created, and the existing Job Folder flow creates the activity's folder (`JobFolderURL`).
-4. **Luca replies with the artwork attached.** He replies either to the Jotform notification email, or to an OS **✉ Request artwork** email whose subject is `[A-1234] GDR #<id> – <title> – <venue>`.
-5. **Flow B** sees an email **from Luca with attachments**. It matches the activity by `[A-1234]`, or else by `GDR #<id>`, and saves the files into the activity's Job Folder. It then sets **Linked Artwork Folder** and posts a note on the activity.
-6. **The OS updates itself.** The activity and its design tickets show **Artwork received**, and the Go Live **Final artwork** check passes.
+## What you need before you start
 
-## What's already in the OS
+Tick these off first. Setting up the flows takes about an hour.
+
+- [ ] **Your Marlin Microsoft 365 account.** You'll build the flows at **make.powerautomate.com**. A normal business licence is enough: everything here uses standard connectors.
+- [ ] **Edit access to the Marketing SharePoint site.** That's the Activities list, Activity Comments, Documents and the new Design Requests list. You already have this if you can edit activities in the OS.
+- [ ] **Create the Design Requests list:** OS → **Admin & Schema** → **Design Requests list (GDRs)** → **Create the Design Requests list**. It should then say "✓ Ready".
+- [ ] **Create the Jotform Submission ID column on Activities:** OS → **Admin & Schema** → **Proposed SharePoint columns** → **Add missing**. Check that **Jotform Submission ID** is in the list it shows.
+- [ ] **Create a GDR Inbox folder.** In SharePoint, go to **Documents → 00. Marketing OS Files → + New → Folder** and name it `GDR Inbox`. Anything that can't be matched lands here, so nothing is lost.
+- [ ] **Luca's exact email address.** Open one of his emails and copy the sender address. The guide shows `LUCA_EMAIL_HERE` wherever you need it.
+- [ ] **One GDR email from Jotform in your inbox to check against.**
+  - **Check the sender:** it's from `noreply@formresponse.com`, and the subject starts `GDR -`.
+  - **Check the edit link:** it has an **Edit this submission** link. If not, add the **Edit Link** in Jotform under **Settings → Emails → Notification → Edit Email**.
+  - **Check the code:** in Outlook on the web, select **… → View → View message source** and search for `id="value_5"`. If it's there, the cell numbers below are right.
+- [ ] **A second person to co-own the flows,** so they keep running if your account changes.
+- [ ] **The meaning of venue codes RC and BV.** They're placeholders until confirmed. GDRs with those codes arrive with a warning until you fill them in.
+
+## What the OS does with it
 
 | Feature | Where |
 |---|---|
-| **Activity reference** "A-" + SharePoint item ID (e.g. A-1234) | Activity page header, Submissions cards, Pipeline cards, Queues rows |
-| **GDR #<submission ID>**, shown next to the A-number when the activity came from Jotform | Same places. Search finds an activity by `A-1234`, by `GDR #…`, or by the bare submission ID. |
-| **✉ Request artwork** | Activity page → Design section, and Queues → Design tab rows. It opens an email to the open design ticket's owner (default Luca). The subject is `[A-1234] GDR #<id> – <title> – <venue>`. The body has the brief, the due date and a link back, and asks Luca to reply with the artwork attached and keep the subject. |
-| **Artwork received** | Shown on the activity's Design section and on its design and print tickets once **Artwork File** or **Linked Artwork Folder** is set. The Go Live "Final artwork" check passes at the same time. |
-| **Jotform Submission ID column** | **Admin & Schema → Proposed SharePoint columns** lists `JotformSubmissionId` (text). Select **Add missing** to create it. That button creates every missing column it lists, after a confirmation. |
+| **A-1234** reference on every activity, plus **GDR #<number>** where it came from Jotform | Activity header, Submissions and Pipeline cards, Queues. Search finds `A-1234`, `GDR #…` or a bare GDR number. |
+| **Design Requests list setup** | **Admin & Schema → Design Requests list (GDRs)**: creates the list, or adds missing columns, in one click |
+| **✉ Request artwork**, **Artwork received**, Go Live artwork check | As before: activity Design section and Queues |
+| **Coming in the next OS update** | In Submissions, a **Design requests** section listing New and Suggested GDRs with **Link**, **Keep separate** and **Link to another…**. Each activity page lists its linked GDRs. A **Merge into…** action on activities. Until then, see "Linking & merging" for how to do it in SharePoint. |
 
 ## Names to use
 
@@ -32,193 +45,698 @@ How GDRs work today:
 |---|---|
 | SharePoint site | `https://marlingroupaus.sharepoint.com/sites/MarlinHospitalityMarketing` |
 | Activities list | `Marketing & Activations 2026` |
+| Design Requests list | `Design Requests` |
 | Comments list | `Activity Comments` |
-| Documents library | `Documents` (path `/Shared Documents`) |
 | Job Folders live in | `/Shared Documents/00. Marketing OS Files/00. Marketing Activities/` |
-| GDR Inbox (create once) | `/Shared Documents/00. Marketing OS Files/GDR Inbox/` |
-| Luca's address | `LUCA_EMAIL_HERE`. **Fill this in.** The OS uses `luca@marlingroup.com.au`; check this is the address he sends artwork from. |
+| GDR Inbox | `/Shared Documents/00. Marketing OS Files/GDR Inbox/` |
 
-## Part 1: Jotform → Activities (intake, no Power Automate)
+**Design Requests columns (internal names):**
 
-### 1a. Create the column first
-
-In the OS, go to **Admin & Schema → Proposed SharePoint columns** and create **Jotform Submission ID** (`JotformSubmissionId`, single line of text) with **Add missing**.
-
-### 1b. Prepare the form
-
-In the Jotform builder:
-
-1. **Venue dropdown:** make the options **exactly** match the SharePoint Venue choices: `The Left Bank`, `The Ravenswood`, `Whitfords Brewing Co`, `Hotel Darwin`, `Mustang Bar`, `Beerland Brewing`, `All Venues`. Same spelling and capitals. Jotform sends the text as-is, so a value SharePoint doesn't know (e.g. "WBC" or "Whitfords") makes the row fail or leaves Venue blank.
-2. **Fixed values:** add these as **Hidden** fields (Form Elements → Hidden Box), so the integration has something to map to the fixed columns:
-   - `os_stage` = `Intake`
-   - `os_status` = `Active`
-   - `os_type` = `Campaign`
-   - `os_group` = `Venue, Brand & Collateral`
-   - `os_subtype` = `Brand Assets`
-
-   Kim changes the group and subtype in triage if needed. The OS needs a Group to choose job tickets.
-3. **Dates:** set every date field's format to **YYYY-MM-DD** (date field → Properties → Date Format). SharePoint date columns accept that reliably.
-   - **Start date is required by the OS.** If the form has no event or start date, map the "date needed by" field to Start, and Kim corrects it in triage.
-   - Alternatively, add a hidden Date field whose default is **Current Date**.
-4. **Description:** add a **Form Calculation** widget (or a hidden "Text" field filled by Conditions → Update/Calculate field) named `os_description` that combines the brief into one block:
-
-   ```
-   {briefDescription}
-   Formats / sizes: {dimensions}
-   Channels: {channels}
-   Due: {dueDate}
-
-   Submitted by: {requesterName} ({requesterEmail})
-   ```
-
-   Use your form's own field names in the braces. **Keep the `Submitted by:` line last.** The OS shows the last "Submitted by:" line as the requester, so Submissions shows the venue manager rather than whoever connected the integration.
-
-### 1c. Connect SharePoint
-
-1. In Jotform, open the form and go to **Settings → Integrations**. Search for **Microsoft SharePoint** and select **Authenticate**.
-2. Sign in with a Marlin Microsoft 365 account that can **edit** the Marketing site. Ideally use a shared or service account, not a personal one (see Permissions). Accept the consent screen.
-3. Choose the site **MarlinHospitalityMarketing**.
-4. **Action: Add row to an existing list**, list **Marketing & Activations 2026**.
-5. Map the fields as below. Jotform's menu names may differ slightly from what's described here; the mapping is what matters.
-
-| Jotform field (typical GDR form) | SharePoint column (internal name) | Notes |
+| Column | Internal name | Type |
 |---|---|---|
-| Activity / project title | `Title` | Required |
-| Venue (dropdown) | `Venue` | Choice. Must match exactly (see 1b). |
-| Event / start date | `Start` | Required. YYYY-MM-DD, or "date needed by" if there's no event date. |
-| End date | `End` | Optional. Leave unmapped for one-day items. |
-| `os_description` (calculated) | `Description` | Brief, formats, channels, due date and **Submitted by** |
-| `os_stage` (hidden: Intake) | `WorkflowStage` | Choice. `Intake` shows as **Submissions** in the OS. |
-| `os_status` (hidden: Active) | `Status` | Choice |
-| `os_type` (hidden: Campaign) | `ActivityType` | Choice: Event, Promotion / Offer, Campaign, Maintenance / Update |
-| `os_group` (hidden) | `ActivityGroup` | Choice. Exact text: `Venue, Brand & Collateral` |
-| `os_subtype` (hidden) | `ActivitySubtype` | Text |
-| **Submission ID** (`{id}`) | `JotformSubmissionId` | Text. This is what links Luca's reply. |
-| Channels (checkboxes) | (leave unmapped) | Goes into the description. `Channels` in SharePoint is a multi-choice column, and Jotform sends one string. |
-| Dimensions / formats | (leave unmapped) | Goes into the description |
-| Requester name / email | (leave unmapped) | Goes into the description's "Submitted by" line |
-| Due date | (optional) none | Goes into the description. The design ticket's due date is set on approval. |
+| Title | `Title` | Text: the GDR's project title |
+| GDR Number | `GdrNumber` | Text, **unique**: the Jotform submission ID |
+| Venue | `Venue` | Choice: same choices as Activities |
+| Venue Code | `VenueCode` | Text: the code the form sent, e.g. WBC |
+| Requester Name / Email | `RequesterName`, `RequesterEmail` | Text |
+| Details, Content | `Details`, `Content` | Multi-line text |
+| First Draft Due, Final Version Due, Expected Delivery | `FirstDraftDue`, `FinalVersionDue`, `ExpectedDelivery` | Date |
+| Received Date | `ReceivedDate` | Date and time |
+| Activity | `Activity` | Lookup to Activities: the **linked** activity |
+| Suggested Activity | `SuggestedActivity` | Lookup to Activities: a **suggested** match, waiting for you |
+| Status | `Status` | Choice: New, Suggested, Linked, In design, Artwork received, Closed |
 
-6. **Save, then send a test submission.** A new item should appear in the OS under Submissions with its **A-number** and **GDR #…**. If it doesn't, open the integration's **action logs** (Settings → Integrations → SharePoint → the action's menu). They show the exact SharePoint error. It's almost always a choice value that doesn't match, or a date format.
+**Activities columns used:** `Title`, `Venue`, `Start`, `End`, `ActivityType`, `WorkflowStage` (`Intake` shows as Submissions), `Status`, `ActivityGroup`, `ActivitySubtype`, `Description`, `JotformSubmissionId`, `JobFolderURL`, `LinkedArtworkFolderURL`.
 
-**If a choice value doesn't match:**
-- **Venue:** make the dropdown options match SharePoint exactly, or map Venue from a hidden field and set it to `All Venues`, for Kim to fix in triage.
-- **Stage, Status, Type and Group:** these come from the hidden fields, so they can't drift.
-- **If SharePoint still rejects a choice:** the column has "Allow fill-in choices" turned off. Either fix the value, or turn fill-in on in list settings for that column. Fill-in is not recommended for Venue.
+**Jotform cells in the email:**
 
-### 1d. (Optional) Save the uploaded files and the submission PDF
+| Field | Cell |
+|---|---|
+| Venue (code) | `value_5` |
+| Project Title | `value_6` |
+| Person Requesting | `value_55` |
+| Requester email | `value_4` |
+| Details | `value_8` |
+| Content | `value_9` |
+| First Draft (dd-MM-yyyy) | `value_14` |
+| Final Version (dd-MM-yyyy) | `value_15` |
+| Expected Delivery (dd-MM-yyyy) | `value_48` |
 
-In the same integration, add a second action: **Upload files to a folder** (Jotform's file action for SharePoint).
-- **Library:** Documents
-- **Folder:** `00. Marketing OS Files/GDR Inbox`. If Jotform lets you name a subfolder from a form value, use the **Submission ID** so each GDR gets `GDR Inbox/<id>`.
-- **Turn on "Include submission PDF"** if offered.
+## How to do the things you'll repeat
 
-These are the requester's reference files. Luca's finished artwork goes into the activity's Job Folder (Part 3).
+- **Add a Compose and paste a formula.**
+  1. Select **+** under the previous step and choose **Compose** (Data Operation).
+  2. **Rename it** to the exact name given, **with underscores**: select its title, or **… → Rename**. The formulas find each other by name, so the name must match exactly.
+  3. Select inside **Inputs**, select the **fx** icon (Insert expression), paste the formula, and select **Add**.
+- **Paste plain text** (the settings lists): select inside **Inputs** and paste directly, **without** using fx.
+- **Filter array** (Data Operation):
+  1. Set **From** with **fx** as given.
+  2. Select **Edit in advanced mode** (or **Advanced mode**) and paste the condition that starts with `@`.
+- **Use an earlier step's value:** the **lightning-bolt** icon (Dynamic content), or **fx** with e.g. `outputs('Venue')`.
+- **Copy a block of steps to another flow** (used for the Catch-up flow). On the **Scope** step, select **…**, then:
+  - **Classic designer:** **Copy to my clipboard**. In the other flow, select **+ → My clipboard**.
+  - **New designer:** **Copy action**. In the other flow, select **+ → Paste an action**.
 
-## Part 2: The notification email subject (Kim does this in Jotform)
+---
 
-Go to **Jotform → Settings → Emails**, edit the **Notification** email that goes to Luca and Kim, and set the **Subject** to:
+## Flow A: "GDR email → Design Request"
 
-```
-GDR #{id} – {venue} – {activityTitle}
-```
+### A1. Start the flow
 
-Use the form's real field names. `{id}` is Jotform's **Submission ID**. Luca usually replies to this email with the artwork, so his reply's subject carries `GDR #<id>`, and Flow B uses that to find the activity. Leave the reply-to as it is.
+1. Go to **make.powerautomate.com**, select **+ Create**, then **Automated cloud flow**.
+2. Name it `GDR email → Design Request`. Search for the trigger **When a new email arrives (V3)** (Office 365 Outlook), and select **Create**.
+3. Open the trigger and select **Show all** (or **Advanced parameters**). Set:
+   - **Folder:** `Inbox`
+   - **From:** `noreply@formresponse.com`
+   - **Subject Filter:** `GDR -`
+   - **Include Attachments:** `No`
 
-## Part 3: Flow B "Luca's artwork → Job Folder" (Power Automate, standard connectors)
+### A2. Settings (easy to change later)
 
-This flow only reacts to **Luca's** emails with attachments, so nothing else in the inbox is touched.
+These five Composes hold the rules. To tune how matching works, or to add a venue code, change them here; nothing else needs rebuilding. Add each one as a **Compose** with the exact name, and **paste as plain text**.
 
-1. **Create the flow.** In Power Automate: **Create → Automated cloud flow**. Name it `GDR artwork (Luca) → Job Folder`, choose the trigger **When a new email arrives (V3)** (Office 365 Outlook), and select **Create**.
-   - If Luca's replies go to a **shared mailbox**, use **When a new email arrives in a shared mailbox (V2)** instead. Its settings are the same.
-2. **Trigger settings.** Open **Show all** and set:
-   - **Folder:** Inbox (or the folder an Outlook rule moves GDR mail into)
+4. `Settings_StopWords`: common words that don't count as a matching key word. Add or remove words between the quotes, keeping the commas.
+
+    ```json
+    ["the", "and", "for", "with", "new", "night", "nights", "special", "specials", "promo", "promotion", "event", "events", "sunday", "sundays", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "week", "weekly", "month", "monthly", "menu", "poster", "posters", "social", "post", "posts", "artwork", "design", "venue", "bar"]
+    ```
+
+5. `Settings_MinWordLength`: shorter words are ignored when matching titles.
+
+    ```
+    3
+    ```
+
+6. `Settings_DateWindowDays`: how many days either side of an activity's dates a GDR deadline can fall and still count as a match. Set it to `0` to turn date matching off.
+
+    ```
+    14
+    ```
+
+7. `VenueMap`: the code the form sends → the exact OS venue. **To add a code,** add one line like `"XYZ": "Exact Venue Name",`, spelt exactly like the SharePoint Venue choice. `""` means "no venue" (the request arrives with a warning).
+
+    ```json
+    {
+      "TLB": "The Left Bank", "NBC": "", "WBC": "Whitfords Brewing Co", "HD": "Hotel Darwin", "RH": "The Ravenswood", "MUS": "Mustang Bar", "BB": "Beerland Brewing", "HME": "All Venues", "RC": "", "BV": ""
+    }
+    ```
+
+    - **NBC:** Northbridge Brewing Co is no longer a Marlin venue, so NBC gives no venue and a warning (see VenueNotes).
+    - **HME:** Hospitality Management Enterprises is filed under **All Venues**, with a note.
+    - **RC and BV:** placeholders until their meanings are confirmed.
+
+8. `VenueNotes`: an extra note for particular codes, shown at the top of the activity's description.
+
+    ```json
+    {
+      "NBC": "⚠ Venue code 'NBC' (Northbridge Brewing Co) is no longer a Marlin venue, check this request.", "HME": "Requested by HME (Hospitality Management Enterprises), filed under All Venues."
+    }
+    ```
+
+### A3. The email
+
+9. Add a **Compose** named `Body`. With **fx**, paste:
+
+    ```
+    triggerOutputs()?['body/body']
+    ```
+
+10. Add a **Compose** named `Received`. With **fx**, paste:
+
+    ```
+    triggerOutputs()?['body/receivedDateTime']
+    ```
+
+### A4. The core steps (inside one Scope)
+
+Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it by copying.
+
+11. Add **Scope** (Control) and rename it `GDR_core`. **Put all of steps 12–41 inside it.**
+12. Add a **Compose** named `Submission_ID`.
+
+    ```
+    if(contains(outputs('Body'),'jotform.com%2Fedit%2F'), first(split(last(split(outputs('Body'),'jotform.com%2Fedit%2F')),'%3F')), if(contains(outputs('Body'),'jotform.com/edit/'), first(split(first(split(last(split(outputs('Body'),'jotform.com/edit/')),'?')),'"')), ''))
+    ```
+
+    *What it does:* Finds the number in the "Edit this submission" link (works whether Outlook has wrapped the link in SafeLinks or not).
+
+13. Add a **Condition**: **fx** `empty(outputs('Submission_ID'))` **is equal to** **fx** `false`. Put **steps 14–41 in "True"**. "False" stays empty: an email without an edit link is ignored.
+14. Add a **Compose** named `Venue_code`.
+
+    ```
+    if(contains(outputs('Body'),'id="value_5"'), trim(replace(replace(replace(replace(last(split(first(split(last(split(outputs('Body'),'id="value_5"')),'</')),'>')),'&amp;','&'),'&nbsp;',' '),'&#039;',''''),'&#39;','''')), '')
+    ```
+
+    *What it does:* The Venue cell (value_5): the short code the form sends, e.g. WBC. Blank if the field is missing.
+
+15. Add a **Compose** named `Project_Title`.
+
+    ```
+    if(contains(outputs('Body'),'id="value_6"'), trim(replace(replace(replace(replace(last(split(first(split(last(split(outputs('Body'),'id="value_6"')),'</')),'>')),'&amp;','&'),'&nbsp;',' '),'&#039;',''''),'&#39;','''')), '')
+    ```
+
+    *What it does:* The Project Title cell (value_6).
+
+16. Add a **Compose** named `Requester`.
+
+    ```
+    if(contains(outputs('Body'),'id="value_55"'), trim(replace(replace(replace(replace(last(split(first(split(last(split(outputs('Body'),'id="value_55"')),'</')),'>')),'&amp;','&'),'&nbsp;',' '),'&#039;',''''),'&#39;','''')), '')
+    ```
+
+    *What it does:* The Person Requesting cell (value_55).
+
+17. Add a **Compose** named `Requester_Email`.
+
+    ```
+    if(contains(outputs('Body'),'id="value_4"'), trim(replace(replace(replace(replace(last(split(first(split(last(split(outputs('Body'),'id="value_4"')),'</')),'>')),'&amp;','&'),'&nbsp;',' '),'&#039;',''''),'&#39;','''')), '')
+    ```
+
+    *What it does:* The Email cell (value_4).
+
+18. Add a **Compose** named `Details_HTML`.
+
+    ```
+    if(contains(outputs('Body'),'id="value_8"'), substring(first(split(last(split(outputs('Body'),'id="value_8"')),'</td>')), add(indexOf(first(split(last(split(outputs('Body'),'id="value_8"')),'</td>')),'>'),1)), '')
+    ```
+
+    *What it does:* The whole Details cell (value_8), still with its line breaks, ready for the Html to text step.
+
+19. Add **Html to text** (Content Conversion) and rename it `Details_as_text`. **Content:** **fx** `concat(' ', outputs('Details_HTML'))`
+20. Add a **Compose** named `Content_HTML`.
+
+    ```
+    if(contains(outputs('Body'),'id="value_9"'), substring(first(split(last(split(outputs('Body'),'id="value_9"')),'</td>')), add(indexOf(first(split(last(split(outputs('Body'),'id="value_9"')),'</td>')),'>'),1)), '')
+    ```
+
+    *What it does:* The whole Content cell (value_9), ready for the Html to text step.
+
+21. Add **Html to text** and rename it `Content_as_text`. **Content:** **fx** `concat(' ', outputs('Content_HTML'))`
+22. Add a **Compose** named `First_Draft_raw`.
+
+    ```
+    if(contains(outputs('Body'),'id="value_14"'), trim(replace(replace(replace(replace(last(split(first(split(last(split(outputs('Body'),'id="value_14"')),'</')),'>')),'&amp;','&'),'&nbsp;',' '),'&#039;',''''),'&#39;','''')), '')
+    ```
+
+    *What it does:* The First Draft date (value_14), as written, e.g. 01-12-2026.
+
+23. Add a **Compose** named `Final_Version_raw`.
+
+    ```
+    if(contains(outputs('Body'),'id="value_15"'), trim(replace(replace(replace(replace(last(split(first(split(last(split(outputs('Body'),'id="value_15"')),'</')),'>')),'&amp;','&'),'&nbsp;',' '),'&#039;',''''),'&#39;','''')), '')
+    ```
+
+    *What it does:* The Final Version date (value_15).
+
+24. Add a **Compose** named `Expected_Delivery_raw`.
+
+    ```
+    if(contains(outputs('Body'),'id="value_48"'), trim(replace(replace(replace(replace(last(split(first(split(last(split(outputs('Body'),'id="value_48"')),'</')),'>')),'&amp;','&'),'&nbsp;',' '),'&#039;',''''),'&#39;','''')), '')
+    ```
+
+    *What it does:* The Expected Delivery date (value_48).
+
+25. Add a **Compose** named `First_Draft_date`.
+
+    ```
+    if(equals(length(split(first(split(trim(outputs('First_Draft_raw')),' ')),'-')),3), concat(split(first(split(trim(outputs('First_Draft_raw')),' ')),'-')[2],'-',split(first(split(trim(outputs('First_Draft_raw')),' ')),'-')[1],'-',split(first(split(trim(outputs('First_Draft_raw')),' ')),'-')[0]), null)
+    ```
+
+    *What it does:* Turns 01-12-2026 into 2026-12-01 for SharePoint. Blank stays blank.
+
+26. Add a **Compose** named `Final_Version_date`.
+
+    ```
+    if(equals(length(split(first(split(trim(outputs('Final_Version_raw')),' ')),'-')),3), concat(split(first(split(trim(outputs('Final_Version_raw')),' ')),'-')[2],'-',split(first(split(trim(outputs('Final_Version_raw')),' ')),'-')[1],'-',split(first(split(trim(outputs('Final_Version_raw')),' ')),'-')[0]), null)
+    ```
+
+    *What it does:* Same for Final Version.
+
+27. Add a **Compose** named `Expected_Delivery_date`.
+
+    ```
+    if(equals(length(split(first(split(trim(outputs('Expected_Delivery_raw')),' ')),'-')),3), concat(split(first(split(trim(outputs('Expected_Delivery_raw')),' ')),'-')[2],'-',split(first(split(trim(outputs('Expected_Delivery_raw')),' ')),'-')[1],'-',split(first(split(trim(outputs('Expected_Delivery_raw')),' ')),'-')[0]), null)
+    ```
+
+    *What it does:* Same for Expected Delivery.
+
+28. Add a **Compose** named `Start_date`.
+
+    ```
+    if(empty(outputs('Expected_Delivery_date')), formatDateTime(addDays(utcNow(),14),'yyyy-MM-dd'), outputs('Expected_Delivery_date'))
+    ```
+
+    *What it does:* The activity's Start date (the OS needs one). Uses Expected Delivery, or two weeks from today if the form left it blank. Kim corrects it in triage.
+
+29. Add a **Compose** named `Venue`.
+
+    ```
+    coalesce(outputs('VenueMap')?[toUpper(trim(outputs('Venue_code')))], '')
+    ```
+
+    *What it does:* Looks the code up in VenueMap and gives the exact SharePoint Venue choice, or blank if the code isn't in the list.
+
+30. Add a **Compose** named `Venue_flag`.
+
+    ```
+    coalesce(outputs('VenueNotes')?[toUpper(trim(outputs('Venue_code')))], if(empty(outputs('Venue')), concat('⚠ Venue code ''', trim(outputs('Venue_code')), ''' not recognised, set the venue.'), ''))
+    ```
+
+    *What it does:* A note for the top of the description: the special note for that code if there is one (e.g. NBC, HME), a warning if the code wasn't recognised, otherwise nothing.
+
+31. Add a **Compose** named `Description`.
+
+    ```
+    concat(if(empty(outputs('Venue_flag')), '', concat(outputs('Venue_flag'), decodeUriComponent('%0A%0A'))), body('Details_as_text'), decodeUriComponent('%0A%0A'), body('Content_as_text'), decodeUriComponent('%0A%0A'), 'Venue code on form: ', outputs('Venue_code'), decodeUriComponent('%0A'), 'First draft: ', outputs('First_Draft_raw'), ' · Final version: ', outputs('Final_Version_raw'), ' · Expected delivery: ', outputs('Expected_Delivery_raw'), decodeUriComponent('%0A'), 'GDR #', outputs('Submission_ID'), decodeUriComponent('%0A%0A'), 'Submitted by: ', outputs('Requester'), ' (', outputs('Requester_Email'), ')')
+    ```
+
+    *What it does:* The activity description: any venue note, the details and content, the original dates, the GDR number, and a last "Submitted by:" line so the OS shows the requester.
+
+
+**Is this GDR already logged?**
+
+32. Add **Get items** (SharePoint) and rename it `Existing_GDR`.
+    - **Site Address:** as above
+    - **List Name:** `Design Requests`
+    - **Filter Query:** type `GdrNumber eq '`, then **fx** `outputs('Submission_ID')`, then type `'`
+    - **Top Count:** `1`
+33. Add a **Condition**: **fx** `length(body('Existing_GDR')?['value'])` **is greater than** `0`.
+    - **In "True" (already logged), just update it.** Add **Update item**:
+      - **List:** `Design Requests`
+      - **Id:** **fx** `first(body('Existing_GDR')?['value'])?['ID']`
+      - **Title:** **fx** `outputs('Project_Title')`
+      - **Details:** **fx** `body('Details_as_text')`
+      - **Content:** **fx** `body('Content_as_text')`
+      - **FirstDraftDue / FinalVersionDue / ExpectedDelivery:** **fx** `outputs('First_Draft_date')` / `outputs('Final_Version_date')` / `outputs('Expected_Delivery_date')`
+      - Leave **Activity**, **Suggested Activity** and **Status** blank, so they stay as they are.
+    - **In "False" (new GDR), continue with steps 34–41.**
+
+**Log it and look for a match** (all in the "False" branch of step 33):
+
+34. Add **Create item**, rename it `New_GDR`, with **List** `Design Requests`.
+    - **Title:** **fx** `outputs('Project_Title')`
+    - **GdrNumber:** **fx** `outputs('Submission_ID')`
+    - **Venue Value:** **fx** `outputs('Venue')`. Choose **Enter custom value** first if it's a dropdown.
+    - **VenueCode:** **fx** `outputs('Venue_code')`
+    - **RequesterName:** **fx** `outputs('Requester')`
+    - **RequesterEmail:** **fx** `outputs('Requester_Email')`
+    - **Details:** **fx** `body('Details_as_text')`
+    - **Content:** **fx** `body('Content_as_text')`
+    - **FirstDraftDue / FinalVersionDue / ExpectedDelivery:** as in step 33
+    - **ReceivedDate:** **fx** `outputs('Received')`
+    - **Status Value:** `New`
+35. Add **Get items**, rename it `Open_activities`, with **List** `Marketing & Activations 2026`.
+    - **Filter Query:** type `Venue eq '`, then **fx** `outputs('Venue')`, then type `' and WorkflowStage ne 'Done'`
+    - **Top Count:** `500`
+
+    This finds activities at the same venue that aren't finished. When the venue is blank, nothing matches, so a new activity is made.
+36. Add a **Compose** named `Title_clean`.
+
+    ```
+    replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(toLower(outputs('Project_Title')),',',' '),'.',' '),'&',' '),'-',' '),'–',' '),'!',' '),'?',' '),':',' '),'/',' '),'(',' '),')',' ')
+    ```
+
+    *What it does:* The GDR title in lower case with punctuation turned into spaces, ready to split into words.
+
+37. Add **Filter array** and rename it `Keywords`. It picks the meaningful words out of the GDR title.
+
+    - **From:** **fx** `split(outputs('Title_clean'),' ')`
+    - **Edit in advanced mode**, then paste:
+
+    ```
+    @and(greaterOrEquals(length(item()), int(outputs('Settings_MinWordLength'))), not(contains(outputs('Settings_StopWords'), item())))
+    ```
+
+    *What it does:* Keeps only the meaningful words of the title: at least Settings_MinWordLength letters long and not in Settings_StopWords.
+
+38. Add **Filter array** and rename it `Matches`. This is the matching rule.
+
+    - **From:** **fx** `body('Open_activities')?['value']`
+    - **Edit in advanced mode**, then paste:
+
+    ```
+    @and(not(contains(createArray('Archive','Archived','Cancelled'), coalesce(item()?['Status']?['Value'], ''))), or(greater(length(intersection(body('Keywords'), split(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(toLower(coalesce(item()?['Title'],'')),',',' '),'.',' '),'&',' '),'-',' '),'–',' '),'!',' '),'?',' '),':',' '),'/',' '),'(',' '),')',' '),' '))), 0), if(empty(outputs('First_Draft_date')), false, and(greaterOrEquals(ticks(outputs('First_Draft_date')), ticks(addDays(item()?['Start'], mul(-1, int(outputs('Settings_DateWindowDays')))))), lessOrEquals(ticks(outputs('First_Draft_date')), ticks(addDays(coalesce(item()?['End'], item()?['Start']), int(outputs('Settings_DateWindowDays'))))))), if(empty(outputs('Final_Version_date')), false, and(greaterOrEquals(ticks(outputs('Final_Version_date')), ticks(addDays(item()?['Start'], mul(-1, int(outputs('Settings_DateWindowDays')))))), lessOrEquals(ticks(outputs('Final_Version_date')), ticks(addDays(coalesce(item()?['End'], item()?['Start']), int(outputs('Settings_DateWindowDays'))))))), if(empty(outputs('Expected_Delivery_date')), false, and(greaterOrEquals(ticks(outputs('Expected_Delivery_date')), ticks(addDays(item()?['Start'], mul(-1, int(outputs('Settings_DateWindowDays')))))), lessOrEquals(ticks(outputs('Expected_Delivery_date')), ticks(addDays(coalesce(item()?['End'], item()?['Start']), int(outputs('Settings_DateWindowDays')))))))))
+    ```
+
+    *What it does:* From the open activities at this venue, keeps those that aren't archived or cancelled AND either share a key word with the GDR title OR have a GDR deadline within Settings_DateWindowDays of the activity's dates.
+
+39. Add a **Compose** named `Match_ID`.
+
+    ```
+    if(empty(body('Matches')), '', string(first(body('Matches'))?['ID']))
+    ```
+
+    *What it does:* The ID of the best (first) matching activity, or blank if none matched.
+
+40. Add a **Condition**: **fx** `empty(outputs('Match_ID'))` **is equal to** **fx** `false`.
+    - **In "True" (a likely match), suggest it only.** Add **Update item** on `Design Requests`:
+      - **Id:** **fx** `body('New_GDR')?['ID']`
+      - **Title:** **fx** `outputs('Project_Title')`
+      - **SuggestedActivity Id:** **fx** `outputs('Match_ID')`
+      - **Status Value:** `Suggested`
+    - **In "False" (no match), carry on to step 41.**
+41. **No match, so create the activity and link it** (all in the "False" branch of step 40).
+    1. Add **Create item**, rename it `New_activity`, with **List** `Marketing & Activations 2026`:
+       - **Title:** **fx** `outputs('Project_Title')`
+       - **Venue Value:** **fx** `outputs('Venue')`
+       - **Start / End:** **fx** `outputs('Start_date')`
+       - **ActivityType Value:** `Campaign`
+       - **WorkflowStage Value:** `Intake`
+       - **Status Value:** `Active`
+       - **ActivityGroup Value:** `Venue, Brand & Collateral`
+       - **ActivitySubtype:** `Brand Assets`
+       - **Description:** **fx** `outputs('Description')`
+       - **JotformSubmissionId:** **fx** `outputs('Submission_ID')`
+    2. Add **Update item** on `Design Requests`:
+       - **Id:** **fx** `body('New_GDR')?['ID']`
+       - **Title:** **fx** `outputs('Project_Title')`
+       - **Activity Id:** **fx** `body('New_activity')?['ID']`
+       - **Status Value:** `Linked`
+
+### A5. Tidy up (outside the Scope)
+
+42. **After** the `GDR_core` Scope, add **Mark as read or unread (V3)**. Set **Message Id** to dynamic content **Message Id**, and **Mark as** to `Read`.
+43. Select **Save**.
+
+---
+
+## Flow B: "Luca's artwork → Job Folder"
+
+### B1. Start the flow
+
+1. **+ Create → Automated cloud flow.** Name it `Luca's artwork → Job Folder`, with the trigger **When a new email arrives (V3)**.
+2. Trigger settings:
+   - **Folder:** `Inbox`
    - **From:** `LUCA_EMAIL_HERE`
-   - **Only with Attachments:** Yes
-   - **Include Attachments:** Yes
-   - **Subject Filter:** leave blank. The next steps check the subject.
-3. **Initialise variables.** Add **Initialize variable** three times:
-   - `ActivityID` (String, empty)
-   - `GdrID` (String, empty)
-   - `SaveTo` (String, empty)
-4. **Try the A-number first.** Add a **Condition**: `contains(triggerOutputs()?['body/subject'],'[A-')` is equal to `true`.
-   - **If yes:** add **Set variable** `ActivityID` = `first(split(last(split(triggerOutputs()?['body/subject'],'[A-')),']'))`.
-5. **Otherwise use the GDR number.** Add another **Condition**: `and(empty(variables('ActivityID')),contains(triggerOutputs()?['body/subject'],'GDR #'))` is equal to `true`.
-   - **If yes:**
-     - Add **Set variable** `GdrID` = `trim(first(split(first(split(last(split(triggerOutputs()?['body/subject'],'GDR #')),' ')),'–')))`.
-     - Add **Get items** (SharePoint). **List:** `Marketing & Activations 2026`. **Filter Query:** `JotformSubmissionId eq '@{variables('GdrID')}'`. **Top Count:** `1`.
-     - Add a **Condition**: `length(body('Get_items')?['value'])` is greater than `0`.
-       - **If yes:** **Set variable** `ActivityID` = `first(body('Get_items')?['value'])?['ID']`.
-6. **Nothing matched.** Add a **Condition**: `empty(variables('ActivityID'))` is equal to `true`.
-   - **If yes** (no `[A-…]`, and no activity with that GDR number):
-     - **Set variable** `SaveTo` = `concat('/Shared Documents/00. Marketing OS Files/GDR Inbox/',if(empty(variables('GdrID')),'Unmatched',variables('GdrID')))`.
-     - Add **Apply to each** over Attachments with the **Create file** steps from step 9.
-     - Add **Send an email (V2)** to Kim: "Artwork from Luca couldn't be matched to an activity (subject: …). Saved to GDR Inbox."
-     - Add **Terminate** (Succeeded).
-7. **Get the activity.** Add **Get item** (SharePoint). **List:** `Marketing & Activations 2026`. **Id:** `variables('ActivityID')`.
-8. **Work out the folder.** Add **Compose** and rename it `FolderUrl`. This handles `JobFolderURL` as a text column or a Hyperlink column:
+   - **Include Attachments:** `Yes`
+   - **Only with Attachments:** `Yes`
 
-   ```
-   if(empty(body('Get_item')?['JobFolderURL']),'',if(contains(string(body('Get_item')?['JobFolderURL']),'"Url"'),body('Get_item')?['JobFolderURL']?['Url'],body('Get_item')?['JobFolderURL']))
-   ```
+### B2. Work out the GDR
 
-   Add **Compose** and rename it `FolderPath`, which turns the link into a library path:
+3. Add a **Compose** named `Reply_body`. With **fx**, paste `triggerOutputs()?['body/body']`.
+4. Add a **Compose** named `Reply_text`. With **fx**, paste `concat(triggerOutputs()?['body/subject'], ' ', triggerOutputs()?['body/body'])`.
+5. Add a **Compose** named `Reply_ID_from_link`. It finds the GDR number in the **quoted Jotform email** inside his reply.
 
-   ```
-   decodeUriComponent(last(split(first(split(outputs('FolderUrl'),'?')),'/sites/MarlinHospitalityMarketing')))
-   ```
+    ```
+    if(contains(outputs('Reply_body'),'jotform.com%2Fedit%2F'), first(split(last(split(outputs('Reply_body'),'jotform.com%2Fedit%2F')),'%3F')), if(contains(outputs('Reply_body'),'jotform.com/edit/'), first(split(first(split(last(split(outputs('Reply_body'),'jotform.com/edit/')),'?')),'"')), ''))
+    ```
 
-   Add a **Condition**: `outputs('FolderUrl')` **is not equal to** an empty string **and** `outputs('FolderPath')` **starts with** `/Shared Documents`.
-   - **If yes:** **Set variable** `SaveTo` = `outputs('FolderPath')`.
-   - **If no:** **Set variable** `SaveTo` = `concat('/Shared Documents/00. Marketing OS Files/GDR Inbox/A-',variables('ActivityID'))`. The Job Folder is missing, or it's a sharing link. This is the known Job Folder failure in `docs/CALENDAR_DASHBOARD_AUDIT.md` §2.3.
-9. **Save the attachments.** Add **Apply to each** over the trigger's **Attachments**. Inside it:
-   - Add a **Condition**: `items('Apply_to_each')?['isInline']` is equal to `false` **and** `items('Apply_to_each')?['size']` is greater than `20000`. This skips signature logos and inline images.
-   - **If yes:** add **Create file** (SharePoint).
-     - **Folder Path:** `variables('SaveTo')`. Create file creates missing folders, which covers the GDR Inbox fallback.
-     - **File Name:** `concat(formatDateTime(utcNow(),'yyyyMMdd-HHmm'),'_',items('Apply_to_each')?['name'])`. The timestamp means revisions never overwrite each other.
-     - **File Content:** `base64ToBinary(items('Apply_to_each')?['contentBytes'])`
-10. **Mark the activity as having artwork** (only when the Job Folder was found and Linked Artwork Folder is empty). Add **Update item**: **Id** = `variables('ActivityID')`, **LinkedArtworkFolderURL** = `outputs('FolderUrl')`. The OS then shows **Artwork received**, and the Go Live artwork check passes.
-    - If `LinkedArtworkFolderURL` is a **Hyperlink** column, Update item won't offer it. Use **Send an HTTP request to SharePoint** (standard) instead:
-      - **Method:** `POST`
-      - **Uri:** `_api/web/lists/getbytitle('Marketing & Activations 2026')/items(@{variables('ActivityID')})/ValidateUpdateListItem`
-      - **Body:** `{"formValues":[{"FieldName":"LinkedArtworkFolderURL","FieldValue":"@{outputs('FolderUrl')}, Artwork"}]}`
-11. **Post a note on the activity.** Add **Create item** (SharePoint).
-    - **List:** `Activity Comments`
-    - **Title:** first 50 characters of `body('Get_item')?['Title']`
-    - **Comment:** `Artwork received from Luca (@{length(triggerOutputs()?['body/attachments'])} attachment(s)), saved to @{variables('SaveTo')}.` In the fallback case, add "Job Folder missing, please link it."
-    - **CampaignId:** `variables('ActivityID')`
-    - **Recipient:** `Kim`. This shows in her OS Inbox and the activity's Discussion.
-12. **Save, then test.** Reply, as Luca, to a Jotform notification email (`GDR #…`) with a PDF attached. The PDF should appear in that activity's Job Folder, and the activity should show **Artwork received**.
+    *What it does:* Looks for the Jotform "Edit this submission" link in the quoted original email inside Luca's reply.
 
-## What can go wrong
+6. Add a **Compose** named `Reply_ID_from_text`.
 
-| Situation | What happens | Fix |
+    ```
+    if(contains(outputs('Reply_text'),'GDR #'), trim(first(split(first(split(last(split(outputs('Reply_text'),'GDR #')),' ')),'–'))), '')
+    ```
+
+    *What it does:* Looks for "GDR #<number>" in the subject or body (the OS Request artwork email uses it).
+
+7. Add a **Compose** named `GDR_number`.
+
+    ```
+    if(empty(outputs('Reply_ID_from_link')), outputs('Reply_ID_from_text'), outputs('Reply_ID_from_link'))
+    ```
+
+    *What it does:* The GDR number from the quoted Jotform link, or from "GDR #…" text if there was no link.
+
+8. Add a **Compose** named `A_number`.
+
+    ```
+    if(contains(outputs('Reply_text'),'[A-'), first(split(last(split(outputs('Reply_text'),'[A-')),']')), '')
+    ```
+
+    *What it does:* Looks for the OS activity reference [A-1234].
+
+9. Add a **Compose** named `Subject_title`.
+
+    ```
+    if(contains(triggerOutputs()?['body/subject'],'GDR -'), trim(substring(trim(last(split(triggerOutputs()?['body/subject'],'GDR -'))), add(indexOf(trim(last(split(triggerOutputs()?['body/subject'],'GDR -'))),' - '),3))), '')
+    ```
+
+    *What it does:* Takes the title part (everything after the venue).
+
+10. Add **Get items**, rename it `Find_GDR`, with **List** `Design Requests`.
+    - **Filter Query:** type `GdrNumber eq '`, then **fx** `outputs('GDR_number')`, then type `'`
+    - **Top Count:** `1`
+11. **Fallback by subject.** Add **Get items**, rename it `Find_GDR_by_title`, with **List** `Design Requests`.
+    - **Filter Query:** type `Title eq '`, then **fx** `replace(outputs('Subject_title'),'''','''''')`, then type `'`
+    - **Order By:** `ID desc`
+    - **Top Count:** `1`
+
+    The `replace` keeps titles with apostrophes working.
+12. Add **Initialize variable**: **Name** `GDR_row`, **Type** `Object`, **Value** see the formula below.
+
+    ```
+    coalesce(first(body('Find_GDR')?['value']), first(body('Find_GDR_by_title')?['value']), json('{}'))
+    ```
+
+    *What it does:* The GDR's row in Design Requests: found by number if possible, otherwise by the subject's title, otherwise an empty placeholder.
+
+13. Add **Initialize variable**: **Name** `ActivityID`, **Type** `String`, **Value** see the formula below.
+
+    ```
+    if(empty(variables('GDR_row')?['Activity']?['Id']), outputs('A_number'), string(variables('GDR_row')?['Activity']?['Id']))
+    ```
+
+    *What it does:* The linked activity: the GDR's Activity column, or [A-1234] from the subject if Luca used the Request artwork email. Blank if neither.
+
+14. Add a **Compose** named `GDR_label`. With **fx**, paste:
+
+    ```
+    coalesce(variables('GDR_row')?['GdrNumber'], if(empty(outputs('GDR_number')), 'Unmatched', outputs('GDR_number')))
+    ```
+
+15. Add **Filter array**, rename it `Real_attachments`, with **From** **fx** `triggerOutputs()?['body/attachments']`. In advanced mode, paste:
+
+    ```
+    @and(equals(item()?['isInline'], false), greater(item()?['size'], 20000))
+    ```
+
+    This skips Luca's signature logo (an inline image) and anything under about 20KB.
+
+### B3. Not linked yet: hold it in GDR Inbox
+
+16. Add a **Condition**: **fx** `empty(variables('ActivityID'))` **is equal to** **fx** `true`. In **"True"**:
+    1. Add **Apply to each** over **fx** `body('Real_attachments')`, renamed `Save_held`. Inside it, add **Create file**:
+       - **Folder Path:** **fx** `concat('/Shared Documents/00. Marketing OS Files/GDR Inbox/', outputs('GDR_label'))`
+       - **File Name:** **fx** `concat(formatDateTime(convertTimeZone(triggerOutputs()?['body/receivedDateTime'],'UTC','W. Australia Standard Time'),'yyyy-MM-dd HHmm'), ' – ', items('Save_held')?['name'])`
+       - **File Content:** **fx** `base64ToBinary(items('Save_held')?['contentBytes'])`
+    2. Add **Send an email (V2)** to yourself.
+       - **Subject:** `GDR artwork waiting: not linked to an activity`
+       - **Body:** "Saved to GDR Inbox/" + **fx** `outputs('GDR_label')`. "Link the GDR to an activity, then move the files across."
+    3. Add **Terminate**, **Succeeded**.
+
+### B4. Linked: save into the activity's Job Folder
+
+17. **After that Condition,** add **Get item** on `Marketing & Activations 2026` with **Id** **fx** `variables('ActivityID')`.
+18. Add a **Compose** named `Folder_URL`. With **fx**, paste:
+
+    ```
+    if(empty(body('Get_item')?['JobFolderURL']), '', if(contains(string(body('Get_item')?['JobFolderURL']),'"Url"'), body('Get_item')?['JobFolderURL']?['Url'], body('Get_item')?['JobFolderURL']))
+    ```
+
+19. Add a **Compose** named `Folder_path`.
+
+    ```
+    decodeUriComponent(last(split(first(split(outputs('Folder_URL'),'?')),'/sites/MarlinHospitalityMarketing')))
+    ```
+
+    *What it does:* Turns the Job Folder link into the path SharePoint's "Create file" needs.
+
+20. Add a **Compose** named `Save_to`.
+
+    ```
+    if(startsWith(outputs('Folder_path'),'/Shared Documents'), concat(outputs('Folder_path'), '/GDR ', outputs('GDR_label')), concat('/Shared Documents/00. Marketing OS Files/GDR Inbox/', outputs('GDR_label')))
+    ```
+
+    *What it does:* The "GDR <number>" subfolder inside the activity's Job Folder, or GDR Inbox/<number> if the activity has no Job Folder yet.
+
+21. Add **Apply to each** over **fx** `body('Real_attachments')`, renamed `Save_attachments`. Inside it, add **Create file**:
+    - **Folder Path:** **fx** `outputs('Save_to')`
+    - **File Name:** see the formula below
+    - **File Content:** **fx** `base64ToBinary(items('Save_attachments')?['contentBytes'])`
+
+    ```
+    concat(formatDateTime(convertTimeZone(triggerOutputs()?['body/receivedDateTime'],'UTC','W. Australia Standard Time'),'yyyy-MM-dd HHmm'), ' – ', items('Save_attachments')?['name'])
+    ```
+
+    *What it does:* Puts the email's received date and time (Perth time) in front of the file name, e.g. "2026-11-27 1432 – Oyster_A4.pdf", so every draft is kept and nothing is overwritten.
+
+
+    Every version is kept, so drafts never overwrite each other. SharePoint's **Create file** fails if a file with the same name already exists, so the date-and-time prefix also stops the flow erroring.
+22. **Mark the GDR.** Add a **Condition**: **fx** `empty(variables('GDR_row'))` **is equal to** **fx** `false`. In "True", add **Update item** on `Design Requests`:
+    - **Id:** **fx** `variables('GDR_row')?['ID']`
+    - **Title:** **fx** `variables('GDR_row')?['Title']`
+    - **Status Value:** `Artwork received`
+23. **Mark the activity.** Add a **Condition**: **fx** `and(not(empty(outputs('Folder_URL'))), empty(body('Get_item')?['LinkedArtworkFolderURL']))` **is equal to** **fx** `true`. In "True", add **Update item** on Activities:
+    - **Id:** **fx** `variables('ActivityID')`
+    - **Title:** **fx** `body('Get_item')?['Title']`
+    - **LinkedArtworkFolderURL:** **fx** `outputs('Folder_URL')`
+
+    If that field isn't offered (it's a Hyperlink column), use **Send an HTTP request to SharePoint** instead:
+    - **Method:** `POST`
+    - **Uri:** `_api/web/lists/getbytitle('Marketing & Activations 2026')/items(` + **fx** `variables('ActivityID')` + `)/ValidateUpdateListItem`
+    - **Body:** `{"formValues":[{"FieldName":"LinkedArtworkFolderURL","FieldValue":"` + **fx** `outputs('Folder_URL')` + `, Artwork"}]}`
+24. **Post a note.** Add **Create item** on `Activity Comments`:
+    - **Title:** **fx** `substring(concat(body('Get_item')?['Title'], '                                                  '), 0, 50)`
+    - **Comment:** **fx** `concat('Artwork from Luca for GDR ', outputs('GDR_label'), ', saved to ', outputs('Save_to'))`
+    - **CampaignId:** **fx** `variables('ActivityID')`
+    - **Recipient:** `Kim`
+25. Select **Save**.
+
+---
+
+## Catch-up flow: process older GDR emails
+
+Run this whenever you want to pull in GDR emails that arrived before Flow A existed, or while it was off. It's safe to re-run: GDRs already logged are only updated, never duplicated.
+
+**Why copy rather than share?** The simplest way to share Flow A's steps with a standard licence is to **copy the `GDR_core` Scope** into this flow. Power Automate's "child flows" can share steps too, but they only work inside a *solution* and need more setup. If you later change Flow A's core steps, copy the Scope again.
+
+1. **+ Create → Instant cloud flow.** Name it `GDR catch-up`, choose **Manually trigger a flow**, and select **Create**.
+2. On the trigger, select **+ Add an input → Date**, and name it `Since date`.
+3. **Copy the five settings Composes** from Flow A (`Settings_StopWords`, `Settings_MinWordLength`, `Settings_DateWindowDays`, `VenueMap`, `VenueNotes`) into this flow, at the top.
+4. Add **Initialize variable**: **Name** `Window_start`, **Type** `String`, **Value** **fx** `triggerBody()?['date']`. If your input is named differently, pick **Since date** from Dynamic content instead.
+5. Add **Do until** (Control).
+   - **Condition:** **fx** `greaterOrEquals(variables('Window_start'), formatDateTime(utcNow(),'yyyy-MM-dd'))` **is equal to** **fx** `true`
+   - Open **Change limits** and set **Count** `120` (about two years of weeks).
+6. **Inside Do until,** work one week at a time. Outlook returns at most 25 emails per request, so weekly windows keep each request small.
+   1. Add **Get emails (V3)** (Office 365 Outlook):
+      - **Folder:** `Inbox`
+      - **Include Attachments:** `No`
+      - **Top:** `25`
+      - **Search Query:** see the formula below
+      - Leave **From** and **Subject Filter** empty. Outlook can't combine them with a search, so the search query does that filtering.
+
+    ```
+    concat('from:noreply@formresponse.com AND subject:"GDR -" AND received>=', variables('Window_start'), ' AND received<', formatDateTime(addDays(variables('Window_start'),7),'yyyy-MM-dd'))
+    ```
+
+    *What it does:* Searches one week of your inbox for Jotform GDR emails, starting at Window_start.
+
+   2. Add **Apply to each** over the **value** output of Get emails (V3), renamed `Each_email`. Leave **Concurrency** off, so the emails go one at a time. Inside it:
+      1. Add a **Compose** named `Body`: **fx** `items('Each_email')?['body']`
+      2. Add a **Compose** named `Received`: **fx** `items('Each_email')?['receivedDateTime']`
+      3. **Paste the copied `GDR_core` Scope** here, under `Received`.
+   3. **After Apply to each** (still inside Do until), add a **Condition**: **fx** `length(body('Get_emails_(V3)')?['value'])` **is equal to** `25`.
+      - In "True", **Send an email (V2)** to yourself: "That week had 25 or more GDR emails, so some may have been missed. Re-run from " + **fx** `variables('Window_start')` + " with a shorter window."
+   4. Add **Set variable** `Window_start` = **fx** `formatDateTime(addDays(variables('Window_start'),7),'yyyy-MM-dd')`.
+7. Select **Save**, then **Run**, and pick the **Since date**.
+
+**If Power Automate renames a pasted step** (e.g. `Body_2`) because the name is already used, rename it back. The formulas expect the exact names.
+
+---
+
+## Linking & merging, in plain words
+
+- **New:** a GDR has been logged, and nothing has been decided yet.
+- **Suggested:** the flow found an open activity that is **probably** the same job: same venue, plus a shared key word in the title or close dates. It has **not** linked them. A suggestion is a hint only.
+- **Linked:** the GDR belongs to an activity. Luca's artwork for it goes into that activity's Job Folder, under **GDR <number>**.
+
+**When to Link and when to keep separate:**
+- **Link** (accept the suggestion) when the GDR is extra artwork for something already planned. For example, a poster request for an event already in the calendar.
+- **Keep separate** when it's genuinely a different piece of work that happens to look similar. This creates a new activity for it.
+- **Link to another…** when the suggestion is wrong, but a different activity is right.
+- **One activity can have many GDRs**, e.g. a poster request and a social tiles request for the same event.
+
+**Until the OS buttons arrive** (next update), do it in SharePoint:
+1. Open the **Design Requests** list and select the GDR.
+2. **To link it:** set **Activity** to the right activity, and **Status** to `Linked`.
+3. **To keep it separate:** create the activity in the OS (**＋ Submit**), then set the GDR's **Activity** to that new activity.
+
+**Merge (coming in a later OS update):**
+- **What it's for:** two activities that turn out to be the same thing can be merged.
+- **What moves:** the GDRs, notes, job tickets and Job Folder files go to the activity you keep. The files go into a "Merged from A-…" subfolder, so nothing is overwritten.
+- **Nothing is ever deleted:** the other activity is **archived**, and both activities get a note saying who merged them and when.
+
+---
+
+## Test it
+
+1. **New GDR, no matching activity:** submit a test GDR with venue **WBC** and a made-up title.
+   - **Design Requests:** a row appears with Status **Linked**.
+   - **The OS:** a new activity appears in **Submissions**, with **A-…** and **GDR #…** showing.
+2. **Same GDR again:** edit it in Jotform, or resubmit the run (**My flows → the flow → the run → Resubmit**). The same Design Requests row is updated, and no second row or activity appears.
+3. **A likely match:** create an activity "Oyster Sundays" at Whitfords for next month, then submit a GDR "Oyster Sundays & Bubbles" for WBC. The GDR's Status is **Suggested**, with **Suggested Activity** = Oyster Sundays. **No new activity** is created.
+4. **Venue codes:**
+   - **HME:** arrives as **All Venues**, with "Requested by HME…".
+   - **NBC:** arrives with no venue and the "no longer a Marlin venue" note.
+   - **RC:** arrives with no venue and "⚠ Venue code 'RC' not recognised".
+5. **Luca's artwork, linked:** link a GDR to an activity that has a Job Folder. Have Luca reply to the Jotform email with a draft PDF, then the final PDF with the same file name.
+   - **The files:** both are in **Job Folder → GDR <number>**, with different times, and his signature logo isn't there.
+   - **The GDR:** shows **Artwork received**.
+   - **The activity:** shows **Artwork received**, with a note.
+6. **Luca's artwork, not linked yet:** a reply for a **Suggested** GDR goes to **GDR Inbox/<number>**, and you get the "waiting" email.
+7. **Catch-up:** run it with a Since date two weeks ago. Older GDR emails become Design Requests, and the GDRs from tests 1–3 are only updated.
+
+**To see what a step produced,** open the flow's run and select the step. Its **Outputs** show what the formula found.
+
+### The sample these formulas were tested on
+
+```html
+<tr id="row_5" class="questionRow"><td class="questionColumn"><label>Venue</label></td><td class="valueColumn" id="value_5"><div style="color:#333">WBC</div></td></tr>
+<tr id="row_6" class="questionRow"><td class="questionColumn"><label>Project Title</label></td><td id="value_6" class="valueColumn">Oyster Sundays &amp; Bubbles</td></tr>
+<tr id="row_55" class="questionRow"><td class="questionColumn"><label>Person Requesting</label></td><td id="value_55" class="valueColumn"><span>Sam&nbsp;Taylor</span></td></tr>
+<tr id="row_8" class="questionRow"><td class="questionColumn"><label>Details</label></td><td id="value_8" class="valueColumn"><div>$2 oysters every Sunday in December.<br>Need A4 poster, 3 TV screens &amp; Instagram tiles.</div></td></tr>
+<tr id="row_14" class="questionRow"><td class="questionColumn"><label>First Draft</label></td><td id="value_14" class="valueColumn">01-12-2026</td></tr>
+<a href="https://aus01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fwww.jotform.com%2Fedit%2F6012345678901234567%3FsubmissionId%3D6012345678901234567&amp;data=...">Edit this submission</a>
+```
+
+Results on that sample. The test used four open activities at Whitfords:
+- **"Oyster Sundays"**, in January: matches on the key word "oyster".
+- **"Christmas Menu Launch"**, on 5 Dec: within 14 days of the GDR's 1, 4 and 7 Dec deadlines.
+- **"Summer Sundays Special"**: "sundays" is a stop word, so it doesn't match.
+- **"Oyster Night"**: archived, so it's ignored.
+
+| Step | Result |
+|---|---|
+| `Submission_ID` | `6012345678901234567` |
+| `Venue_code` | `WBC` |
+| `Project_Title` | `Oyster Sundays & Bubbles` |
+| `Requester` | `Sam Taylor` |
+| `Requester_Email` | `sam.taylor@marlingroup.com.au` |
+| `First_Draft_raw` | `01-12-2026` |
+| `Final_Version_raw` | `04-12-2026` |
+| `Expected_Delivery_raw` | `07-12-2026` |
+| `First_Draft_date` | `2026-12-01` |
+| `Final_Version_date` | `2026-12-04` |
+| `Expected_Delivery_date` | `2026-12-07` |
+| `Start_date` | `2026-12-07` |
+| `Venue` | `Whitfords Brewing Co` |
+| `Venue_flag` | *(empty)* |
+| `Description` | `$2 oysters every Sunday in December.⏎Need A4 poster, 3 TV screens & Instagram tiles.⏎Use the new WBC logo.⏎⏎Headline: Shuck Yeah Sundays⏎Book at wbc.com.au⏎⏎Venue code on form: WBC⏎First draft: 01-12-2026 · Final version: 04-12-2026 · Expected delivery: 07-12-2026⏎GDR #6012345678901234567⏎⏎Submitted by: Sam Taylor (sam.taylor@marlingroup.com.au)` |
+| `Title_clean` | `oyster sundays   bubbles` |
+| `Keywords` | `["oyster","bubbles"]` |
+| `Matches` | `["11 Oyster Sundays","12 Christmas Menu Launch"]` |
+| `Match_ID` | `11` |
+
+Other cases tested:
+- **Venue codes:** HME → `All Venues` with the HME note. NBC → no venue, with the "no longer a Marlin venue" note. RC or an unknown code → no venue, with "⚠ Venue code … not recognised". Codes work in any case or spacing.
+- **Dates:** a missing or empty date → *(blank)*, so SharePoint leaves it empty.
+- **Date window:** `Settings_DateWindowDays` = 0 turns date matching off.
+- **Flow B:** Luca's reply quoting the Jotform email → `GDR_number` 6012345678901234567, `ActivityID` from the GDR's Activity column, `Save_to` …/WBC_DEC26_OYSTER/GDR 6012345678901234567, `File_name` `2026-11-27 1432 – Oyster_A4.pdf` (received 2:32pm Perth). A reply with only `[A-1240]` → `ActivityID` 1240.
+- **Catch-up:** `Catchup_search` for 1 Nov → `from:noreply@formresponse.com AND subject:"GDR -" AND received>=2026-11-01 AND received<2026-11-08`.
+
+## If something goes wrong
+
+| What you see | Likely cause | What to do |
 |---|---|---|
-| A Jotform row fails | Nothing appears in Submissions | Check the integration's action logs. It's usually Venue spelling or the date format (1b). |
-| Luca sends a brand-new email (no `GDR #` or `[A-`) | It's saved to `GDR Inbox/Unmatched`, and Kim is emailed | Ask him to reply to the GDR or Request artwork email, or add `[A-1234]` to the subject |
-| No Job Folder yet (not approved, or the folder flow failed) | Files go to `GDR Inbox/A-1234`, and a note is posted | Approve the activity, or use **Create folder / Link** on the activity page, then move the files |
-| `JobFolderURL` holds a sharing link (`/:f:/s/…`) | The path can't be worked out, so the fallback is used | Re-link the folder from the activity page. The OS stores the folder's direct link. |
-| Two activities have the same Jotform ID (e.g. duplicated in the OS) | The first match is used | Duplicates made with "Duplicate as next month" don't copy the Jotform ID |
+| Flow A never runs | The sender or subject filter doesn't match | Check the sender is exactly `noreply@formresponse.com` and the subject starts `GDR -` |
+| Nothing happens for an email (the run shows step 13 "False") | No "Edit this submission" link was found | Add the **Edit Link** to Jotform's notification email (see "What you need before you start") |
+| "Get items" or "Create item" on Design Requests fails | The list or a column is missing | **Admin & Schema → Design Requests list (GDRs)**: create the list or add the missing columns |
+| A Compose is blank | That field was empty, or its cell number differs | Check **View message source** for `id="value_…"`, and change the number in that formula |
+| No venue, and the description starts "⚠ Venue code '…' not recognised" | The code isn't in `VenueMap`, or it's a placeholder (RC, BV) | Add or fill in one line in `VenueMap` (step 7), and set the venue by hand this time |
+| Create item fails on Venue being required | The Venue column is set as required in SharePoint | In `VenueMap`, use `"All Venues"` instead of `""` for that code |
+| Too many suggestions | Common words are counting as key words | Add them to `Settings_StopWords` (step 4), or lower `Settings_DateWindowDays` (step 6) |
+| Too few suggestions | The window or word rules are too strict | Raise `Settings_DateWindowDays`, or lower `Settings_MinWordLength` to `3` |
+| A GDR was linked to the wrong activity | It was linked by hand, or created separately | Change its **Activity** in Design Requests (or with the OS buttons, once they arrive) |
+| Luca's files are in GDR Inbox/<number> | The GDR isn't linked yet (still New or Suggested) | Link it, then move the files into the activity's **Job Folder → GDR <number>** |
+| Luca's files are in GDR Inbox/Unmatched | His email had no quoted Jotform email, no `[A-…]` and no matching subject | Ask him to reply to the GDR email, and move the files by hand this time |
+| His signature logo got saved | It came as a normal attachment over 20KB | Raise `20000` in step 15 (e.g. `60000`) |
+| Create file fails with "already exists" | Two emails with the same file name arrived in the same minute | Rare. Resubmit that run a minute later. |
+| Catch-up emails you that a week had 25 emails | Outlook returns at most 25 per request | Re-run from that week's date, and in step 6.4 change `7` to `3` days |
 
-## Plans, permissions and IT
+## Permissions and licences
 
-- **Jotform plan:** the SharePoint integration is in Jotform's Integrations. Check that your Jotform plan includes it and covers your monthly submission count; free plans have low limits. No Jotform Enterprise or Power Automate Jotform connector is needed. Microsoft lists that connector as **Premium**, which is why this guide uses Jotform's own integration.
-- **Microsoft sign-in and consent for Jotform:**
-  - **The consent screen:** connecting SharePoint in Jotform shows a Microsoft consent screen that lets the "Jotform" app access SharePoint on the signed-in user's behalf.
-  - **When IT is needed:** if Marlin's Microsoft 365 tenant blocks users from consenting to third-party apps, the screen says **"Need admin approval"**. An IT admin then has to approve the Jotform app (Entra ID → Enterprise applications → admin consent).
-  - **Which account:** connect with an account that will stay, such as a service account or Kim's, not a temporary one.
-- **Power Automate (Flow B):**
-  - **Licence:** Office 365 Outlook and SharePoint connectors only, which are standard, so a normal Microsoft 365 business licence is enough.
-  - **Access:** the flow owner needs **Edit** on the Marketing site (Activities, Activity Comments and Documents), and access to the mailbox Luca replies to.
-  - **Ownership:** add a **co-owner** so the flow survives account changes.
-- **Optional shared mailbox** (e.g. `design@marlingroup.com.au`): if Luca's replies should go somewhere other than Kim's inbox. IT creates it; it's free and needs no licence.
-- **No API keys, app registrations or Azure resources** are needed, beyond the Jotform consent above.
-
-## Check it works
-
-1. **Create the column:** in **Admin & Schema**, create **Jotform Submission ID**.
-2. **Intake:** submit the GDR Jotform as a test. An activity appears in Submissions with its **A-number** and **GDR #…**, the right venue, and "Submitted by" showing the person who filled in the form.
-3. **Approve it** in the OS. Job tickets are proposed, and the Job Folder appears.
-4. **Request artwork:** select **✉ Request artwork**. The email to Luca has `[A-…] GDR #… – …` in its subject.
-5. **As Luca, reply to the Jotform notification email** with a PDF. The PDF lands in the Job Folder, a note appears on the activity, and the activity shows **Artwork received**.
-6. **As Luca, send a new email** with an attachment and no reference. It lands in `GDR Inbox/Unmatched`, and Kim is emailed.
+- **Standard connectors only:** Office 365 Outlook, SharePoint, Content Conversion, Variables and Control. A normal Microsoft 365 business licence is enough, with no premium and no admin consent.
+- **Your account** needs Edit on the Marketing site, and the flows read **your** inbox.
+- **Add a co-owner** to each flow: on the flow's page, select **Edit** next to **Owners**.
+- **Jotform:** nothing to change, apart from keeping the **Edit Link** in the notification email.
