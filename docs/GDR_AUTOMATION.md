@@ -435,6 +435,8 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
 
 ### B2. Work out the GDR
 
+**Put steps 3–24 inside one Scope**, so Flow B2 (below) can reuse them by copying. Add **Scope** (Control) right after the trigger, rename it `Artwork_core`, and add steps 3–24 inside it.
+
 3. Add a **Compose** named `Reply_body`. With **fx**, paste `triggerOutputs()?['body/body']`.
 4. Add a **Compose** named `Reply_text`. With **fx**, paste `concat(triggerOutputs()?['body/subject'], ' ', triggerOutputs()?['body/body'])`.
 5. Add a **Compose** named `Reply_ID_from_link`. It finds the GDR number in the **quoted Jotform email** inside his reply.
@@ -486,7 +488,7 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
     - **Top Count:** `1`
 
     The `replace` keeps titles with apostrophes working.
-12. Add **Initialize variable**: **Name** `GDR_row`, **Type** `Object`, **Value** see the formula below.
+12. Add a **Compose** named `GDR_row`.
 
     ```
     coalesce(first(body('Find_GDR')?['value']), first(body('Find_GDR_by_title')?['value']), json('{}'))
@@ -494,10 +496,10 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
 
     *What it does:* The GDR's row in Design Requests: found by number if possible, otherwise by the subject's title, otherwise an empty placeholder.
 
-13. Add **Initialize variable**: **Name** `ActivityID`, **Type** `String`, **Value** see the formula below.
+13. Add a **Compose** named `ActivityID`.
 
     ```
-    if(empty(variables('GDR_row')?['Activity']?['Id']), outputs('A_number'), string(variables('GDR_row')?['Activity']?['Id']))
+    if(empty(outputs('GDR_row')?['Activity']?['Id']), outputs('A_number'), string(outputs('GDR_row')?['Activity']?['Id']))
     ```
 
     *What it does:* The linked activity: the GDR's Activity column, or [A-1234] from the subject if Luca used the Request artwork email. Blank if neither.
@@ -505,7 +507,7 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
 14. Add a **Compose** named `GDR_label`. With **fx**, paste:
 
     ```
-    coalesce(variables('GDR_row')?['GdrNumber'], if(empty(outputs('GDR_number')), 'Unmatched', outputs('GDR_number')))
+    coalesce(outputs('GDR_row')?['GdrNumber'], if(empty(outputs('GDR_number')), 'Unmatched', outputs('GDR_number')))
     ```
 
 15. Add **Filter array**, rename it `Real_attachments`, with **From** **fx** `triggerOutputs()?['body/attachments']`. In advanced mode, paste:
@@ -518,7 +520,7 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
 
 ### B3. Not linked yet: hold it in GDR Inbox
 
-16. Add a **Condition**: **fx** `empty(variables('ActivityID'))` **is equal to** **fx** `true`. In **"True"**:
+16. Add a **Condition**: **fx** `empty(outputs('ActivityID'))` **is equal to** **fx** `true`. In **"True"**:
     1. Add **Apply to each** over **fx** `body('Real_attachments')`, renamed `Save_held`. Inside it, add **Create file**:
        - **Folder Path:** **fx** `concat('/Shared Documents/00. Marketing OS Files/GDR Inbox/', outputs('GDR_label'))`
        - **File Name:** **fx** `concat(formatDateTime(convertTimeZone(triggerOutputs()?['body/receivedDateTime'],'UTC','W. Australia Standard Time'),'yyyy-MM-dd HHmm'), ' – ', items('Save_held')?['name'])`
@@ -530,7 +532,7 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
 
 ### B4. Linked: save into the activity's Job Folder
 
-17. **After that Condition,** add **Get item** on `Marketing & Activations 2026` with **Id** **fx** `variables('ActivityID')`.
+17. **After that Condition,** add **Get item** on `Marketing & Activations 2026` with **Id** **fx** `outputs('ActivityID')`.
 18. Add a **Compose** named `Folder_URL`. With **fx**, paste:
 
     ```
@@ -566,25 +568,70 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
 
 
     Every version is kept, so drafts never overwrite each other. SharePoint's **Create file** fails if a file with the same name already exists, so the date-and-time prefix also stops the flow erroring.
-22. **Mark the GDR.** Add a **Condition**: **fx** `empty(variables('GDR_row'))` **is equal to** **fx** `false`. In "True", add **Update item** on `Design Requests`:
-    - **Id:** **fx** `variables('GDR_row')?['ID']`
-    - **Title:** **fx** `variables('GDR_row')?['Title']`
+22. **Mark the GDR.** Add a **Condition**: **fx** `empty(outputs('GDR_row'))` **is equal to** **fx** `false`. In "True", add **Update item** on `Design Requests`:
+    - **Id:** **fx** `outputs('GDR_row')?['ID']`
+    - **Title:** **fx** `outputs('GDR_row')?['Title']`
     - **Status Value:** `Artwork received`
 23. **Mark the activity.** Add a **Condition**: **fx** `and(not(empty(outputs('Folder_URL'))), empty(body('Get_item')?['LinkedArtworkFolderURL']))` **is equal to** **fx** `true`. In "True", add **Update item** on Activities:
-    - **Id:** **fx** `variables('ActivityID')`
+    - **Id:** **fx** `outputs('ActivityID')`
     - **Title:** **fx** `body('Get_item')?['Title']`
     - **LinkedArtworkFolderURL:** **fx** `outputs('Folder_URL')`
 
     If that field isn't offered (it's a Hyperlink column), use **Send an HTTP request to SharePoint** instead:
     - **Method:** `POST`
-    - **Uri:** `_api/web/lists/getbytitle('Marketing & Activations 2026')/items(` + **fx** `variables('ActivityID')` + `)/ValidateUpdateListItem`
+    - **Uri:** `_api/web/lists/getbytitle('Marketing & Activations 2026')/items(` + **fx** `outputs('ActivityID')` + `)/ValidateUpdateListItem`
     - **Body:** `{"formValues":[{"FieldName":"LinkedArtworkFolderURL","FieldValue":"` + **fx** `outputs('Folder_URL')` + `, Artwork"}]}`
 24. **Post a note.** Add **Create item** on `Activity Comments`:
     - **Title:** **fx** `substring(concat(body('Get_item')?['Title'], '                                                  '), 0, 50)`
     - **Comment:** **fx** `concat('Artwork from Luca for GDR ', outputs('GDR_label'), ', saved to ', outputs('Save_to'))`
-    - **CampaignId:** **fx** `variables('ActivityID')`
+    - **CampaignId:** **fx** `outputs('ActivityID')`
     - **Recipient:** `Kim`
 25. Select **Save**.
+
+---
+
+## Flow B2: "Flag to file" (file any email by flagging it)
+
+Use this to file artwork that needs checking first, an email that went to GDR Inbox/Unmatched, or one from someone other than Luca. **You flag the email in Outlook, and the flow files it**, using exactly the same matching and saving steps as Flow B.
+
+### Choose your mode
+
+- **Fully automatic:** keep **Flow B** on, so Luca's artwork files itself, and use **B2** for the odd email Flow B couldn't match, or one from someone else.
+- **Check first:** turn **Flow B off** (on its page, select **Turn off**) and use **B2 only**. Nothing is filed until you've looked at the email and flagged it.
+
+### Build it
+
+1. **+ Create → Automated cloud flow.** Name it `Flag to file → Job Folder`, with the trigger **When an email is flagged (V4)** (Office 365 Outlook). Select **Create**.
+2. Trigger settings (**Show all**):
+   - **Folder:** `Inbox`. To catch flags anywhere, add one copy of this flow per folder you use, or move the email to Inbox before flagging.
+   - **Include Attachments:** `Yes`
+   - **Only with Attachments:** `Yes`
+3. **Copy the `Artwork_core` Scope from Flow B and paste it here**, under the trigger (see "How to do the things you'll repeat").
+   - It works for any sender, because it doesn't check who sent the email.
+   - If it can't match the email to a linked GDR or activity, it saves the files to GDR Inbox, emails you the reason, and stops. **The flag stays on**, so you can see it still needs doing.
+4. **After the Scope**, add **Flag email (V2)** (Office 365 Outlook):
+   - **Message Id:** the trigger's **Message Id**
+   - **Flag Status:** `complete`
+
+   The flag turns into a tick, so you can see it's been filed.
+5. Add **Mark as read or unread (V3)**: **Message Id** from the trigger, **Mark as** `Read`.
+6. **Optional:** add **Move email (V2)** to an Outlook folder named `GDR – Filed`, which you create first. If your Outlook actions include **Assign a category**, you can add a category such as `Filed to OS` instead.
+7. Select **Save**.
+
+**Forwarding instead of flagging** works, but it's less reliable:
+- **The sender becomes you,** which doesn't matter here, because the core steps ignore the sender.
+- **Forwarding can mangle the quoted email,** so the Jotform link may not survive.
+
+The matching still copes. It ignores `FW:` / `RE:` (it reads only what comes after `GDR -` in the subject) and also looks for `GDR #…` and `[A-…]`. If you do forward, keep the original subject.
+
+### Alternative: drag into a folder
+
+If you'd rather drag than flag:
+1. In Outlook, create a folder named `GDR – File artwork`.
+2. Make a copy of Flow B2 (on its page, **… → Save as**). Replace its trigger with **When a new email arrives (V3)** with **Folder** `GDR – File artwork`, **Include Attachments** `Yes` and **Only with Attachments** `Yes`.
+3. Replace step 4 (Flag email) with **Move email (V2)** to `GDR – Filed`.
+
+Any email you drag into **GDR – File artwork** is then filed and moved to **GDR – Filed**. If it can't be matched, it stays in **GDR – File artwork**, and you get an email saying why.
 
 ---
 
@@ -671,7 +718,11 @@ Run this whenever you want to pull in GDR emails that arrived before Flow A exis
    - **The GDR:** shows **Artwork received**.
    - **The activity:** shows **Artwork received**, with a note.
 6. **Luca's artwork, not linked yet:** a reply for a **Suggested** GDR goes to **GDR Inbox/<number>**, and you get the "waiting" email.
-7. **Catch-up:** run it with a Since date two weeks ago. Older GDR emails become Design Requests, and the GDRs from tests 1–3 are only updated.
+7. **Flag to file:** take an email in **GDR Inbox/Unmatched**, or forward Luca's artwork to yourself keeping the subject, and **flag** it in Outlook.
+   - **Matched:** within a minute or two the files appear in the activity's **Job Folder → GDR <number>**, the flag turns to complete, and the email is marked read.
+   - **Not matched:** flag an email with an unrelated subject and attachment. The flag stays, and you get an email saying why.
+8. **Drag to file** (if you built it): drag Luca's artwork email into **GDR – File artwork**. It's filed and moved to **GDR – Filed**.
+9. **Catch-up:** run it with a Since date two weeks ago. Older GDR emails become Design Requests, and the GDRs from tests 1–3 are only updated.
 
 **To see what a step produced,** open the flow's run and select the step. Its **Outputs** show what the formula found.
 
@@ -736,6 +787,9 @@ Other cases tested:
 | A GDR was linked to the wrong activity | The wrong activity was picked | Change its **Activity** in the Design Requests list |
 | Luca's files are in GDR Inbox/<number> | The GDR isn't linked yet (still New or Suggested) | Link it, then move the files into the activity's **Job Folder → GDR <number>** |
 | Luca's files are in GDR Inbox/Unmatched | His email had no quoted Jotform email, no `[A-…]` and no matching subject | Ask him to reply to the GDR email, and move the files by hand this time |
+| Flagging an email does nothing | Flow B2 is off, the email is in a folder other than the trigger's, or the email has no attachments | Turn B2 on, move the email to Inbox and flag it again. Only emails with attachments are filed. |
+| The flag stayed on after flagging | It couldn't be matched (you'll have an email saying why) | Link the GDR in Submissions, or add `[A-1234]` to the subject, then unflag and flag again |
+| A forwarded email didn't match | Forwarding mangled the quoted Jotform email | Keep the original `GDR - venue - title` subject, or add `[A-1234]`, then flag it again |
 | His signature logo got saved | It came as a normal attachment over 20KB | Raise `20000` in step 15 (e.g. `60000`) |
 | Create file fails with "already exists" | Two emails with the same file name arrived in the same minute | Rare. Resubmit that run a minute later. |
 | Catch-up emails you that a week had 25 emails | Outlook returns at most 25 per request | Re-run from that week's date, and in step 6.4 change `7` to `3` days |
