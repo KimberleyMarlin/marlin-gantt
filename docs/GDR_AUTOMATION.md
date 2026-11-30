@@ -627,6 +627,30 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
     - **Method:** `POST`
     - **Uri:** `_api/web/lists/getbytitle('Marketing & Activations 2026')/items(` + **fx** `outputs('ActivityID')` + `)/ValidateUpdateListItem`
     - **Body:** `{"formValues":[{"FieldName":"LinkedArtworkFolderURL","FieldValue":"` + **fx** `outputs('Folder_URL')` + `, Artwork"}]}`
+    **Then set the card picture,** only if the activity has none. Pictures on calendar cards come from the activity's featured image or its **Artwork File**.
+    1. Add **Filter array**, rename it `Image_attachments`.
+
+    - **From:** **fx** `body('Real_attachments')`
+    - **Edit in advanced mode**, then paste:
+
+    ```
+    @or(endsWith(toLower(item()?['name']),'.jpg'), endsWith(toLower(item()?['name']),'.jpeg'), endsWith(toLower(item()?['name']),'.png'))
+    ```
+
+    *What it does:* The saved attachments that are pictures (JPG or PNG). A PDF-only reply has none, and the OS then uses the PDF's thumbnail instead.
+
+    2. Add a **Condition**: **fx** `and(not(empty(body('Image_attachments'))), empty(body('Get_item')?['EventImageRef']), empty(body('Get_item')?['Artwork_x0020_File']))` **is equal to** **fx** `true`. In "True":
+       - Add a **Compose** named `Artwork_link`.
+
+    ```
+    concat('https://marlingroupaus.sharepoint.com/sites/MarlinHospitalityMarketing', replace(outputs('Save_to'),' ','%20'), '/', uriComponent(concat(formatDateTime(convertTimeZone(triggerOutputs()?['body/receivedDateTime'],'UTC','W. Australia Standard Time'),'yyyy-MM-dd HHmm'), ' – ', last(body('Image_attachments'))?['name'])))
+    ```
+
+    *What it does:* The SharePoint link to the newest picture just saved (same date-and-time name as in step 21).
+
+       - Add **Update item** on Activities: **Id** **fx** `outputs('ActivityID')`, **Title** **fx** `body('Get_item')?['Title']`, **Artwork File** **fx** `outputs('Artwork_link')`. If **Artwork File** isn't offered (it's a Hyperlink column), use **Send an HTTP request to SharePoint** with the same `ValidateUpdateListItem` body as above, but `"FieldName":"Artwork_x0020_File"` and `"FieldValue":"` + **fx** `outputs('Artwork_link')` + `, Artwork"`.
+
+    It never replaces a featured image or Artwork File that's already set. Even without this step, the OS shows the newest picture (or PDF) it finds in the activity's **GDR …** subfolders or Linked Artwork Folder as the card picture. This step just makes that picture permanent.
 24. **Post a note.** Add **Create item** on `Activity Comments`:
     - **Title:** **fx** `substring(concat(body('Get_item')?['Title'], '                                                  '), 0, 50)`
     - **Comment:** **fx** `concat('Artwork from Luca for GDR ', outputs('GDR_label'), ', saved to ', outputs('Save_to'))`
@@ -678,6 +702,24 @@ If you'd rather drag than flag:
 3. Replace step 4 (Flag email) with **Move email (V2)** to `GDR – Filed`.
 
 Any email you drag into **GDR – File artwork** is then filed and moved to **GDR – Filed**. If it can't be matched, it stays in **GDR – File artwork**, and you get an email saying why.
+
+---
+
+## Backfill missing artwork
+
+If calendar cards show plain tinted placeholders even though Luca's artwork is in your email, file the old emails in one go:
+
+1. **Log the old GDRs.** Run the **Catch-up flow** with a Since date like **1 Oct**. Every GDR email since then becomes a Design Request.
+2. **Link them.** In the OS, open **Submissions → Design requests** and **Link** each suggested GDR, or use **Keep separate** / **Link to another…**. Artwork can only be filed into a **linked** activity.
+3. **Flag Luca's emails.**
+   1. In Outlook, search `from:LUCA_EMAIL_HERE` and narrow it to emails with attachments since that date.
+   2. Select **about 20 at a time** and select **Flag**. **Flow B2** files each one.
+   3. **Wait a few minutes between batches.** Power Automate limits how many emails a connection can handle per minute, and big bursts are delayed or retried.
+4. **Check what's left.**
+   - **Flags still on:** these emails couldn't be matched. You'll have an email for each, with the reason.
+   - **GDR Inbox:** look in **GDR Inbox/Unmatched** and **GDR Inbox/<number>**.
+   - **Fixing leftovers:** link the GDR (or the activity), then flag again. For a one-off, open the activity and use **Featured image** to pick the picture directly.
+5. **Reload the Hub.** Card pictures fill in a few seconds after the calendar appears.
 
 ---
 
@@ -773,8 +815,9 @@ Run this whenever you want to pull in GDR emails that arrived before Flow A exis
 7. **Flag to file:** take an email in **GDR Inbox/Unmatched**, or forward Luca's artwork to yourself keeping the subject, and **flag** it in Outlook.
    - **Matched:** within a minute or two the files appear in the activity's **Job Folder → GDR <number>**, the flag turns to complete, and the email is marked read.
    - **Not matched:** flag an email with an unrelated subject and attachment. The flag stays, and you get an email saying why.
-8. **Drag to file** (if you built it): drag Luca's artwork email into **GDR – File artwork**. It's filed and moved to **GDR – Filed**.
-9. **Catch-up:** run it with a Since date two weeks ago. Older GDR emails become Design Requests, and the GDRs from tests 1–3 are only updated.
+8. **Card picture:** after test 5 (Luca's artwork, linked), the activity's card on the Calendar shows his newest picture within a few seconds of reloading. If the activity had no picture before, its **Artwork File** is now set. A PDF-only reply shows the PDF's first page instead.
+9. **Drag to file** (if you built it): drag Luca's artwork email into **GDR – File artwork**. It's filed and moved to **GDR – Filed**.
+10. **Catch-up:** run it with a Since date two weeks ago. Older GDR emails become Design Requests, and the GDRs from tests 1–3 are only updated.
 
 **To see what a step produced,** open the flow's run and select the step. Its **Outputs** show what the formula found.
 
@@ -847,6 +890,9 @@ Other cases tested:
 | Flagging an email does nothing | Flow B2 is off, the email is in a folder other than the trigger's, or the email has no attachments | Turn B2 on, move the email to Inbox and flag it again. Only emails with attachments are filed. |
 | The flag stayed on after flagging | It couldn't be matched (you'll have an email saying why) | Link the GDR in Submissions, or add `[A-1234]` to the subject, then unflag and flag again |
 | A forwarded email didn't match | Forwarding mangled the quoted Jotform email | Keep the original `GDR - venue - title` subject, or add `[A-1234]`, then flag it again |
+| A calendar card still shows a tinted placeholder | The activity has no featured image, no Artwork File, and no picture in its Linked Artwork Folder or **GDR …** subfolders | Use the activity's **Featured image** picker, or follow "Backfill missing artwork" |
+| A card shows the requester's reference picture, not Luca's artwork | That picture was set as the featured image or Artwork File earlier | Pick the right one with **Featured image**. The flow never replaces an existing picture. |
+| Flagging 50+ emails at once is slow or some fail | Power Automate rate limits | Flag about 20 at a time, a few minutes apart, and re-flag any that stay flagged |
 | His signature logo got saved | It came as a normal attachment over 20KB | Raise `20000` in step 15 (e.g. `60000`) |
 | Create file fails with "already exists" | Two emails with the same file name arrived in the same minute | Rare. Resubmit that run a minute later. |
 | Catch-up emails you that a week had 25 emails | Outlook returns at most 25 per request | Re-run from that week's date, and in step 6.4 change `7` to `3` days |

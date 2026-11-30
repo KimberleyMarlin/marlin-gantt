@@ -6325,6 +6325,8 @@ async function loadCampaigns(){
     }
     EVENTS.sort((a,b)=>a.start.localeCompare(b.start));
     await hydrateFeaturedImageUrls();
+    // Not awaited: artwork thumbnails for activities without a featured image fill in afterwards.
+    hydrateArtworkFallbacks();
     const el=document.getElementById('ovSub');
     if(el)el.textContent=`${EVENTS.length} activities loaded · ${new Date().toLocaleTimeString('en-AU',{hour:'2-digit',minute:'2-digit'})}`;
   }catch(e){console.error('SP error:',e);showError(e.message);}
@@ -7808,6 +7810,79 @@ async function resolveFeaturedImageUrl(ev){
   }catch(e){console.warn('Could not resolve a fresh thumbnail for',key,e);}
   return ev.eventImageUrl||ev.legacyEventImageUrl||ev.artworkFile||'';
 }
+// ═══ Artwork fallback thumbnails ═══
+// Activities with no featured image (EventImageRef) still often have artwork: an Artwork File link,
+// a Linked Artwork Folder, or Luca's files filed into "GDR <number>" subfolders of the Job Folder.
+// This finds the newest image there (or, failing that, the newest PDF) and uses its Graph thumbnail
+// as the card picture. It runs in the background after load (never delays the calendar), at most
+// 3 lookups at once, and caches per browser session. The result lives only in memory as
+// ev.artworkThumb: it never counts as a featured photo for the Go Live checks.
+function activityThumbUrl(ev){return ev?.eventImageUrl||ev?.artworkThumb||ev?.artworkFile||'';}
+const _artThumbMem={};
+function _artThumbCacheGet(k){if(_artThumbMem[k]!==undefined)return _artThumbMem[k];try{const v=JSON.parse(sessionStorage.getItem('marlin_artthumb_'+k)||'null');if(v&&Date.now()-v.t<50*60*1000){_artThumbMem[k]=v.u;return v.u;}}catch(e){}return undefined;}
+function _artThumbCacheSet(k,u){_artThumbMem[k]=u;try{sessionStorage.setItem('marlin_artthumb_'+k,JSON.stringify({u,t:Date.now()}));}catch(e){}}
+async function _thumbOf(driveId,itemId,token){
+  const r=await fetch(`https://graph.microsoft.com/v1.0/drives/${driveId}/items/${itemId}/thumbnails`,{headers:{Authorization:'Bearer '+token}});
+  if(!r.ok)return'';const d=await r.json();const t=d.value?.[0];return t?.large?.url||t?.medium?.url||t?.small?.url||'';
+}
+async function _listChildren(driveId,itemId,token){
+  const r=await fetch(`https://graph.microsoft.com/v1.0/drives/${driveId}/items/${itemId}/children?$select=id,name,file,folder,lastModifiedDateTime&$top=200`,{headers:{Authorization:'Bearer '+token}});
+  if(!r.ok)return[];return(await r.json()).value||[];
+}
+// Newest image (else newest PDF) in a folder; with gdrOnly, only inside its "GDR …" / "Merged from …" subfolders.
+async function _newestArtworkIn(folderUrl,token,gdrOnly){
+  const folder=await fetchSharedDriveItem(folderUrl,token,'?$select=id,parentReference,folder');
+  const driveId=folder.parentReference?.driveId;if(!driveId||!folder.folder)return'';
+  const top=await _listChildren(driveId,folder.id,token);
+  let files=gdrOnly?[]:top.filter(c=>c.file);
+  for(const sub of top.filter(c=>c.folder&&/^(GDR |Merged from )/i.test(c.name)))files=files.concat((await _listChildren(driveId,sub.id,token)).filter(c=>c.file));
+  const newest=list=>list.sort((a,b)=>String(b.lastModifiedDateTime).localeCompare(String(a.lastModifiedDateTime)))[0];
+  const pick=newest(files.filter(f=>/^image\//.test(f.file?.mimeType||'')||/\.(jpe?g|png|gif|webp)$/i.test(f.name)))||newest(files.filter(f=>/pdf/i.test(f.file?.mimeType||'')||/\.pdf$/i.test(f.name)));
+  return pick?_thumbOf(driveId,pick.id,token):'';
+}
+async function resolveArtworkFallback(ev,token){
+  const sources=[];
+  if(ev.artworkFile)sources.push(['file',ev.artworkFile]);
+  if(ev.linkedArtworkFolderUrl)sources.push(['folder',ev.linkedArtworkFolderUrl]);
+  if(ev.jobFolderUrl)sources.push(['gdr',ev.jobFolderUrl]);
+  for(const [kind,url] of sources){
+    const key=kind+':'+url;
+    const cached=_artThumbCacheGet(key);
+    if(cached!==undefined){if(cached)return cached;continue;}
+    let found='';
+    try{
+      if(kind==='file'){const item=await fetchSharedDriveItem(url,token,'?$select=id,parentReference,file');if(item?.file&&item.parentReference?.driveId)found=await _thumbOf(item.parentReference.driveId,item.id,token);}
+      else found=await _newestArtworkIn(url,token,kind==='gdr');
+    }catch(e){found='';}
+    _artThumbCacheSet(key,found);
+    if(found)return found;
+  }
+  return'';
+}
+let _artFallbackRunning=false,_artFallbackRerender=null;
+async function hydrateArtworkFallbacks(){
+  if(_artFallbackRunning||!isAuthed||isPreviewMode)return;
+  _artFallbackRunning=true;
+  try{
+    const cutoff=(()=>{const d=new Date();d.setDate(d.getDate()-31);return toLocalISODate(d);})();
+    const todo=EVENTS.filter(e=>!e.eventImageRef&&!e.eventImageUrl&&!e.artworkThumb&&!isArchived(e)&&String(e.end||e.start||'')>=cutoff&&(e.artworkFile||e.linkedArtworkFolderUrl||e.jobFolderUrl));
+    if(!todo.length)return;
+    const token=await getToken();
+    let i=0;
+    const worker=async()=>{while(i<todo.length){const ev=todo[i++];const u=await resolveArtworkFallback(ev,token);if(u){ev.artworkThumb=u;_scheduleArtworkRerender();}}};
+    await Promise.all(Array.from({length:Math.min(3,todo.length)},worker));
+  }catch(e){console.warn('Artwork fallback thumbnails failed:',e);}
+  finally{_artFallbackRunning=false;}
+}
+// Redraw the visible picture-heavy views once a burst of thumbnails has arrived.
+function _scheduleArtworkRerender(){
+  clearTimeout(_artFallbackRerender);
+  _artFallbackRerender=setTimeout(()=>{
+    if(document.getElementById('p-calendar')?.classList.contains('active')&&typeof renderCalendar==='function')renderCalendar();
+    if(document.getElementById('p-artwork')?.classList.contains('active')&&typeof renderArtwork==='function')renderArtwork();
+  },700);
+}
+
 // Finds every <img data-img-ref-ev> inside scopeSelector and swaps in a freshly-resolved thumbnail
 // for any Activity that has a stable image reference. Safe to call after any render that includes
 // featured-image <img> tags — a no-op for Activities without a reference.
@@ -11477,7 +11552,7 @@ function renderMonthlyDealsLoadedCard(ev){
   // Venue — straight from the Activity's own Venue field on the submit form (including "All
   // Venues" as a real, worth-showing value), not blanked out or re-derived.
   const fields=[['Supplier',evSupplierName(ev)],['Product',product],['Running',running],['Venue',ev.venue||'']];
-  const artworkUrl=ev.eventImageUrl||ev.artworkFile||'';
+  const artworkUrl=activityThumbUrl(ev);
   return`<div style="display:flex;border-radius:var(--radius-sm);overflow:hidden;margin-bottom:10px;border:1px solid var(--border)">
     <div style="flex:0 0 260px;background:var(--navy-900);padding:14px;display:flex;gap:12px;align-items:center;cursor:pointer" onclick="showPop(${ev.id})">
       <div style="display:flex;flex-direction:column;gap:5px;min-width:0;flex:1">
@@ -11852,7 +11927,7 @@ function calCarouselScroll(id,dir){const el=document.getElementById(id);if(el)el
 // One carousel card: the whole A4 artwork (not cropped); without artwork, the Loaded Rewards logo
 // for Loaded jobs, otherwise a pale venue-tint card with the title. A broken image falls back too.
 function calCarouselCard(ev){
-  const art=ev.eventImageUrl||ev.artworkFile||'';
+  const art=activityThumbUrl(ev);
   const loaded=isLoadedBranded(ev)||calChipIcon(ev)==='★';
   const title=(calChipIcon(ev)==='★'?'★ ':'')+ev.title;
   const fallback=loaded&&isLoadedBranded(ev)
@@ -11879,7 +11954,7 @@ function calChipIcon(ev){
 function calEvtHover(e,evId){
   calEvtHoverOut();
   const ev=EVENTS.find(x=>String(x.id)===String(evId));if(!ev)return;
-  const url=ev.eventImageUrl||ev.artworkFile||'';
+  const url=activityThumbUrl(ev);
   const card=document.createElement('div');
   card.className='cal-hover-card';
   card.id='calHoverCard';
@@ -12013,7 +12088,7 @@ function calOverviewThumb(ev,artworkUrl,icon){
   return`<div class="ov-thumb ov-thumb-art" data-fb="${escapeAttr(fallback)}"><img src="${escapeAttr(artworkUrl)}" alt="" onerror="this.parentElement.outerHTML=this.parentElement.dataset.fb"></div>`;
 }
 function calOverviewCard(ev,status){
-  const artworkUrl=ev.eventImageUrl||ev.artworkFile||'';
+  const artworkUrl=activityThumbUrl(ev);
   const icon=ev.loadedRewards?'★':ev.businessStream==='Functions'?'◆':ev.ticketed?'▣':ev.supplierInvolved?'⇄':ev.eventFormat==='Sporting Screening'?'◎':calTypeIcon(ev);
   const colors={action:'var(--attention)',starting:'var(--positive)',ending:'var(--gold)',live:'var(--accent)',upcoming:'var(--text3)',ended:'var(--text3)'};
   const color=colors[status.key]||'var(--text3)';
@@ -12264,7 +12339,7 @@ function renderCalendarDay(){
         const icon=ev.loadedRewards?'★':ev.businessStream==='Functions'?'◆':ev.ticketed?'▣':ev.supplierInvolved?'⇄':ev.eventFormat==='Sporting Screening'?'◎':(calTypeIcon(ev)||'▦');
         const health=healthCheck(ev);
         const color=calEvtColor(ev);
-        const artworkUrl=ev.eventImageUrl||ev.artworkFile||'';
+        const artworkUrl=activityThumbUrl(ev);
         // Visual card, not a pill — half artwork, half detail, so the Day view actually shows what
         // the activity looks like instead of just its text. No artwork yet → a coloured (Brand/
         // Venue) placeholder panel with the activity-type icon, rather than leaving it blank.
@@ -14879,7 +14954,7 @@ function renderArtwork(){
   if(!isAuthed)return;
   const feed=document.getElementById('artworkFeed'),stats=document.getElementById('artworkStats');if(!feed||!stats)return;
   const active=EVENTS.filter(e=>!isArchived(e)&&e.start);
-  const imageFor=e=>e.eventImageUrl||e.artworkFile||'';
+  const imageFor=e=>activityThumbUrl(e);
   const fillSelect=(id,placeholder,values)=>{
     const el=document.getElementById(id);if(!el)return'';const current=el.value;
     el.innerHTML=`<option value="">${placeholder}</option>`+values.map(([v,l])=>`<option value="${escapeAttr(String(v))}">${escapeAttr(l)}</option>`).join('');
