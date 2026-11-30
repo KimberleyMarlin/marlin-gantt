@@ -16425,9 +16425,19 @@ async function resolveDesignRequestsList(){
   if(LIST_IDS.designRequests||!isAuthed||isPreviewMode)return LIST_IDS.designRequests;
   try{
     const token=await getToken();
-    const res=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists?$select=id,displayName&$filter=displayName eq '${DESIGN_REQUESTS_LIST_NAME}'`,{headers:{Authorization:'Bearer '+token}});
-    if(res.ok){const data=await res.json();const hit=(data.value||[]).find(l=>l.displayName===DESIGN_REQUESTS_LIST_NAME);if(hit)LIST_IDS.designRequests=hit.id;}
-  }catch(e){console.warn('Design Requests list lookup failed:',e);}
+    // Read the site's lists and match by name, rather than relying on $filter (not supported for
+    // lists on every tenant), case- and space-insensitively, by display name or URL name.
+    const norm=v=>String(v||'').toLowerCase().replace(/\s+/g,'');
+    let next=`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists?$select=id,displayName,name&$top=200`;
+    while(next&&!LIST_IDS.designRequests){
+      const res=await fetch(next,{headers:{Authorization:'Bearer '+token}});
+      if(!res.ok){DESIGN_REQUESTS_STATE={status:'error',error:'could not read the site\'s lists (HTTP '+res.status+')'};break;}
+      const data=await res.json();
+      const hit=(data.value||[]).find(l=>norm(l.displayName)===norm(DESIGN_REQUESTS_LIST_NAME)||norm(l.name)===norm(DESIGN_REQUESTS_LIST_NAME));
+      if(hit)LIST_IDS.designRequests=hit.id;
+      next=data['@odata.nextLink']||'';
+    }
+  }catch(e){console.warn('Design Requests list lookup failed:',e);DESIGN_REQUESTS_STATE={status:'error',error:e.message};}
   return LIST_IDS.designRequests;
 }
 async function renderDesignRequestsSetup(){
@@ -16478,23 +16488,30 @@ async function createDesignRequestsList(btn){
 
 // Design Requests in the OS (GDR PR 2): loading, linking, and showing them on activities.
 let DESIGN_REQUESTS=[];
+// 'idle' until loaded; 'loaded'; 'nolist' (list not created yet); 'error' (with .error for the header).
+let DESIGN_REQUESTS_STATE={status:'idle',error:''};
+// Status as typed by hand may differ in case or spacing; anything blank or unknown counts as New.
+function normaliseGdrStatus(v){const t=String(v??'').trim().toLowerCase();return DESIGN_REQUEST_STATUSES.find(x=>x.toLowerCase()===t)||'New';}
 async function loadDesignRequests(){
   if(!isAuthed||isPreviewMode)return DESIGN_REQUESTS;
   await resolveDesignRequestsList();
-  if(!LIST_IDS.designRequests){DESIGN_REQUESTS=[];return DESIGN_REQUESTS;}
+  if(!LIST_IDS.designRequests){DESIGN_REQUESTS=[];if(DESIGN_REQUESTS_STATE.status!=='error')DESIGN_REQUESTS_STATE={status:'nolist',error:''};if(document.getElementById('apprList')?.offsetParent)renderApprovals();return DESIGN_REQUESTS;}
   try{
     const token=await getToken();
     const items=await fetchGraphItems(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${LIST_IDS.designRequests}/items?expand=fields&$top=500`,token);
     const d=v=>v?String(v).split('T')[0]:'';
     DESIGN_REQUESTS=items.map(item=>{const f=item.fields||{};return{
-      id:String(item.id),title:f.Title||'',gdrNumber:String(f.GdrNumber||'').trim(),venue:f.Venue||'',venueCode:f.VenueCode||'',
+      id:String(item.id),title:f.Title||'',
+      // Text or number column: a number arrives as a JSON number, so String() it either way.
+      gdrNumber:String(f.GdrNumber??'').trim(),modified:item.lastModifiedDateTime||'',venue:f.Venue||'',venueCode:f.VenueCode||'',
       requesterName:f.RequesterName||'',requesterEmail:f.RequesterEmail||'',details:f.Details||'',content:f.Content||'',
       firstDraftDue:d(f.FirstDraftDue),finalVersionDue:d(f.FinalVersionDue),expectedDelivery:d(f.ExpectedDelivery),receivedDate:f.ReceivedDate||item.createdDateTime||'',
       activityId:f.ActivityLookupId!=null&&f.ActivityLookupId!==''?String(f.ActivityLookupId):'',
       suggestedActivityId:f.SuggestedActivityLookupId!=null&&f.SuggestedActivityLookupId!==''?String(f.SuggestedActivityLookupId):'',
-      status:f.Status||'New'
+      status:normaliseGdrStatus(f.Status)
     };});
-  }catch(e){console.warn('Could not load Design Requests:',e);}
+    DESIGN_REQUESTS_STATE={status:'loaded',error:''};
+  }catch(e){console.warn('Could not load Design Requests:',e);DESIGN_REQUESTS_STATE={status:'error',error:e.message||String(e)};}
   if(document.getElementById('apprList')?.offsetParent)renderApprovals();
   refreshActivityDetailIfOpen();
   return DESIGN_REQUESTS;
@@ -16594,6 +16611,35 @@ function designRequestCardHtml(r){
         <button class="btn btn-p" style="padding:5px 10px;font-size:12px" onclick="gdrPickerLink('${r.id}')">Link</button>
       </div></div>`:''}
   </div>`;
+}
+// The "Design requests" block at the top of Submissions. Always shown to approvers, so an empty,
+// filtered or broken state says so instead of the section silently disappearing.
+function designRequestsBlockHtml(){
+  const head=(count,extra='')=>`<div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--text3);margin-bottom:8px;display:flex;align-items:center;gap:8px">Design requests${count!=null?` <span style="background:var(--surface2);color:var(--text3);border-radius:var(--radius-sm);padding:1px 7px">${count}</span>`:''}${extra}</div>`;
+  const note=(text,cls='')=>`<div class="card"><div class="loading" style="padding:14px 16px;text-align:left${cls?';color:var(--attention)':''}">${text}</div></div><div style="height:16px"></div>`;
+  const st=DESIGN_REQUESTS_STATE.status;
+  if(st==='error')return head(null)+note(`Couldn't load design requests: ${escapeAttr(DESIGN_REQUESTS_STATE.error)}. Try ↻ refresh, or check the list in Admin & Schema.`,'err');
+  if(st==='nolist')return head(null)+note('Design Requests list not set up: <strong>Admin & Schema → Design Requests list (GDRs) → Create</strong>.');
+  if(st==='idle')return head(null)+note('Loading design requests…');
+  const open=DESIGN_REQUESTS.filter(gdrNeedsAction);
+  const shown=open.filter(r=>!_apprVenueFilter||r.venue===_apprVenueFilter).sort((a,b)=>String(b.receivedDate).localeCompare(String(a.receivedDate)));
+  const hidden=open.length-shown.length;
+  const since=Date.now()-14*864e5;
+  const recent=DESIGN_REQUESTS.filter(r=>r.activityId&&!gdrNeedsAction(r)&&new Date(r.modified||r.receivedDate||0).getTime()>=since)
+    .sort((a,b)=>String(b.modified).localeCompare(String(a.modified)));
+  let h=head(shown.length,hidden?` <span class="u-meta" style="text-transform:none;letter-spacing:0;font-weight:400">${hidden} hidden by the venue filter</span>`:'');
+  if(shown.length){
+    h+=`<div class="u-meta" style="margin:-4px 0 8px">New and suggested GDRs from Jotform. <strong>Link</strong> accepts the suggested activity, <strong>Keep separate</strong> makes a new activity for it, <strong>Link to another…</strong> picks a different one. Nothing links by itself.</div>`;
+    h+=shown.map(designRequestCardHtml).join('');
+  }else{
+    h+=`<div class="card"><div class="loading" style="padding:14px 16px;text-align:left">✓ No open design requests${hidden?' for this venue':''}.</div></div>`;
+  }
+  if(recent.length){
+    h+=`<details style="margin-top:6px"><summary class="u-meta" style="cursor:pointer">Linked recently (${recent.length}), last 14 days</summary>
+      ${recent.map(r=>{const ev=EVENTS.find(e=>String(e.spId)===r.activityId);return`<div class="u-meta" style="padding:4px 0 4px 12px">GDR #${escapeAttr(r.gdrNumber)} · ${escapeAttr(r.title)} → ${ev?`<a href="#" onclick="event.preventDefault();showPop(${ev.id})" style="color:var(--accent)">${escapeAttr(ev.title)} · ${activityRef(ev)}</a>`:'A-'+escapeAttr(r.activityId)} · ${escapeAttr(r.status)}</div>`;}).join('')}
+    </details>`;
+  }
+  return h+'<div style="height:16px"></div>';
 }
 function designRequestsSectionHtml(ev){
   const rs=gdrsForActivity(ev);
@@ -17317,11 +17363,8 @@ function renderApprovals(){
       ${ev.description?`<div class="appr-body">${ev.description}</div>`:''}
     </div>`;
   };
-  const gdrOpen=DESIGN_REQUESTS.filter(gdrNeedsAction).filter(r=>!_apprVenueFilter||r.venue===_apprVenueFilter).sort((a,b)=>String(b.receivedDate).localeCompare(String(a.receivedDate)));
   el.innerHTML=`
-    ${gdrOpen.length?`<div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--text3);margin-bottom:8px;display:flex;align-items:center;gap:8px">Design requests <span style="background:var(--surface2);color:var(--text3);border-radius:var(--radius-sm);padding:1px 7px">${gdrOpen.length}</span></div>
-    <div class="u-meta" style="margin:-4px 0 8px">New and suggested GDRs from Jotform. <strong>Link</strong> accepts the suggested activity, <strong>Keep separate</strong> makes a new activity for it, <strong>Link to another…</strong> picks a different one. Nothing links by itself.</div>
-    ${gdrOpen.map(designRequestCardHtml).join('')}<div style="height:16px"></div>`:''}
+    ${canApproveCampaigns()?designRequestsBlockHtml():''}
     <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--text3);margin-bottom:8px;display:flex;align-items:center;gap:8px">Submissions <span style="background:var(--surface2);color:var(--text3);border-radius:var(--radius-sm);padding:1px 8px;font-weight:600">${intake.length}</span></div>
     ${intake.length?intake.map(card).join(''):'<div class="card"><div class="loading" style="padding:20px">✓ Nothing new to triage</div></div>'}
     <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--text3);margin:20px 0 8px;display:flex;align-items:center;gap:8px">In review <span style="background:var(--surface2);color:var(--text3);border-radius:var(--radius-sm);padding:1px 8px;font-weight:600">${review.length}</span></div>
