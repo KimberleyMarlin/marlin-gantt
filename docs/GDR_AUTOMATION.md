@@ -40,7 +40,7 @@ Tick these off first. Setting up the flows takes about an hour.
 | **Design requests in Submissions** | A **Design requests** section at the top of Submissions lists New, Suggested and unlinked GDRs. Each has **Link** (accept the suggestion), **Keep separate** (make a new activity for it) and **Link to another…** (pick an activity, nearby ones at the same venue first). Approvers only. |
 | **GDRs on each activity** | The activity page lists its linked GDRs (number, requester, deadlines, status), and its header shows all its GDR numbers |
 | **Design deadline** | When you approve, the design job ticket's due date defaults to the **earliest Final Version** date across the activity's GDRs. ✉ Request artwork lists every linked GDR with its dates. |
-| **Coming in a later OS update** | **Merge into…** on activities (see "Linking & merging") |
+| **⇢ Merge into…** | On an activity page (approvers): moves its GDRs, notes, job tickets and Job Folder files into another activity, then archives it. See "Linking & merging". |
 
 ## Names to use
 
@@ -642,10 +642,16 @@ Run this whenever you want to pull in GDR emails that arrived before Flow A exis
 
 **Where to do it:** in the OS, go to **Submissions → Design requests**. Each GDR waiting for a decision has the three buttons. Linking never changes the GDR's status to "In design": you set that yourself in the Design Requests list when work starts. Once a GDR is linked it leaves that section. To move it to a different activity later, change its **Activity** in the Design Requests list.
 
-**Merge (coming in a later OS update):**
-- **What it's for:** two activities that turn out to be the same thing can be merged.
-- **What moves:** the GDRs, notes, job tickets and Job Folder files go to the activity you keep. The files go into a "Merged from A-…" subfolder, so nothing is overwritten.
-- **Nothing is ever deleted:** the other activity is **archived**, and both activities get a note saying who merged them and when.
+**Merge:** use it when two activities turn out to be the same thing, e.g. a GDR made a new activity before the right one existed.
+1. **Pick the target.** Open the activity you **don't** want to keep, select **⇢ Merge into…**, and pick the activity to keep. Nearby ones at the same venue are listed first, and there's a filter box.
+2. **Review the summary.** Select **Review merge…**. Nothing moves until you confirm the summary, e.g. "2 GDRs, 1 note, 3 job tickets, 14 files".
+3. **What moves:**
+   - **GDRs:** their Activity (and any suggestion) now points to the kept activity.
+   - **Notes:** the activity's discussion notes move across.
+   - **Job tickets:** they're re-linked to the kept activity.
+   - **Job Folder files:** they go into a **Merged from A-…** subfolder of the kept activity's Job Folder. A clash is renamed, never overwritten. If the kept activity has no Job Folder yet, the files stay where they are (link one first, then merge).
+4. **Nothing is ever deleted.** The other activity is **archived**. Both get a note, "Merged into A-#### by <you> on <date>", in their description history and their discussion.
+5. **If something can't move,** the other activity is **not** archived, and you're told exactly what didn't move. Fix it and select Merge again: it only moves what's left.
 
 ---
 

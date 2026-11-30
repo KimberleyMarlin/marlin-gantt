@@ -19624,7 +19624,17 @@ function renderActivityDetail(id,mode){
   h+=`<button class="btn btn-s" onclick="duplicateCampaign(${ev.id})">Duplicate</button>`;
   if(canEdit)h+=`<button class="btn btn-s" onclick="duplicateAsNextMonth(${ev.id},this)">↻ Duplicate as next month</button>`;
   if(canEdit)h+=`<button onclick="savePopEdit(${ev.id},'${mode}')" class="btn btn-p pop-save-btn" style="display:none">Save changes</button>`;
+  if(canApprove&&!isArchived(ev))h+=`<button class="btn btn-s" onclick="mergePanelToggle(${ev.id})" title="Move this activity's GDRs, notes, job tickets and Job Folder files into another activity, then archive this one">⇢ Merge into…</button>`;
   if(canEdit)h+=`<button class="btn btn-s" style="margin-left:auto;color:var(--red);border-color:#fab496" onclick="archiveCampaign(${ev.id},this)">✕ Archive</button>`;
+  if(canApprove&&!isArchived(ev))h+=`<div id="mergePanel-${ev.id}" style="display:none;width:100%;margin-top:8px;padding:10px;border:1px solid var(--line,var(--border));border-radius:var(--radius-sm)">
+    <div style="font-size:13px;font-weight:600;margin-bottom:6px">Merge "${escapeAttr(ev.title)}" (${activityRef(ev)}) into…</div>
+    <div class="u-meta" style="margin-bottom:6px">Its GDRs, notes, job tickets and Job Folder files move to the activity you pick. Then this one is archived, never deleted. You'll see a summary before anything moves.</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+      <input class="form-input" id="mergeQ-${ev.id}" placeholder="Filter activities…" style="max-width:200px;font-size:12px" oninput="mergePickerRefresh(${ev.id})">
+      <label class="u-meta" style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="mergeAll-${ev.id}" onchange="mergePickerRefresh(${ev.id})"> All dates</label>
+      <select class="form-select" id="mergeSel-${ev.id}" style="max-width:320px;font-size:12px"></select>
+      <button class="btn btn-p" style="padding:5px 10px;font-size:12px" onclick="mergeActivityReview(${ev.id},this)">Review merge…</button>
+    </div><div id="mergeMsg-${ev.id}" class="form-msg"></div></div>`;
   if(mode==='popup')h+=`<button class="btn btn-s" onclick="closePop()">Close</button>`;
   h+=`</div>`;
   document.getElementById(bodyElId).innerHTML=h;
@@ -19989,6 +19999,112 @@ async function savePopEdit(evId,mode){
 }
 
 function closePop(){document.getElementById('evOv').classList.remove('show');}
+
+// ═══ Merge into… (GDR PR 3) ═══
+// Moves a duplicate activity's GDRs, notes (Activity Comments), job tickets and Job Folder files
+// into another activity, then archives it (never deletes) with a note on both. Everything moves
+// before anything is archived; if any part fails the source stays active, and running it again
+// only moves what's left (each part is safe to repeat).
+function mergePanelToggle(evId){
+  const box=document.getElementById('mergePanel-'+evId);if(!box)return;
+  box.style.display=box.style.display==='none'?'':'none';
+  if(box.style.display!=='none')mergePickerRefresh(evId);
+}
+function mergePickerRefresh(evId){
+  const ev=EVENTS.find(e=>e.id===evId);const sel=document.getElementById('mergeSel-'+evId);if(!ev||!sel)return;
+  sel.innerHTML=pmLinkOptionsHtml({venue:ev.venue||'Unassigned',start:ev.start,end:ev.end||ev.start},{allDates:!!document.getElementById('mergeAll-'+evId)?.checked,query:document.getElementById('mergeQ-'+evId)?.value||''});
+  [...sel.options].forEach(o=>{if(o.value===String(evId))o.remove();});
+}
+// Lists the files and folders directly inside a Job Folder link: {drive, folderId, children[]}.
+async function jobFolderContents(url,token){
+  const folder=await fetchSharedDriveItem(url,token,'?$select=id,name,folder,parentReference,webUrl');
+  const driveId=folder.parentReference?.driveId;
+  const children=[];let next=`https://graph.microsoft.com/v1.0/drives/${driveId}/items/${folder.id}/children?$select=id,name,folder,file&$top=200`;
+  while(next){const res=await fetch(next,{headers:{Authorization:'Bearer '+token}});if(!res.ok)throw new Error('HTTP '+res.status);const data=await res.json();children.push(...(data.value||[]));next=data['@odata.nextLink']||'';}
+  return{driveId,folderId:folder.id,children};
+}
+async function mergePlan(src,tgt,token){
+  const gdrs=DESIGN_REQUESTS.filter(r=>r.activityId===String(src.spId)||r.suggestedActivityId===String(src.spId));
+  const notes=ALL_COMMENTS.filter(c=>String(c.campaignId)===String(src.spId));
+  const tickets=jobTicketsForActivity(src).tickets;
+  let files=null,fileError='';
+  if(src.jobFolderUrl){try{files=await jobFolderContents(src.jobFolderUrl,token);}catch(e){fileError=e.message;}}
+  return{gdrs,notes,tickets,files,fileError};
+}
+async function mergeActivityReview(srcId,btn){
+  const src=EVENTS.find(e=>e.id===srcId);const tgt=EVENTS.find(e=>String(e.id)===document.getElementById('mergeSel-'+srcId)?.value);
+  const msg=document.getElementById('mergeMsg-'+srcId);
+  if(!src||!tgt){if(msg){msg.textContent='Choose the activity to merge into.';msg.className='form-msg err';}return;}
+  if(!canApproveCampaigns()){alert('Only approvers can merge activities.');return;}
+  if(btn){btn.disabled=true;btn.textContent='Checking…';}
+  let plan;
+  try{const token=await getToken(true);plan=await mergePlan(src,tgt,token);}
+  catch(e){if(msg){msg.textContent='Could not check what would move: '+e.message;msg.className='form-msg err';}if(btn){btn.disabled=false;btn.textContent='Review merge…';}return;}
+  if(btn){btn.disabled=false;btn.textContent='Review merge…';}
+  const fileLine=!src.jobFolderUrl?'• Job Folder: none on this activity'
+    :plan.fileError?`• Job Folder: couldn't be read (${plan.fileError}), so files will stay where they are`
+    :!tgt.jobFolderUrl?`• Job Folder: ${plan.files.children.length} item(s), but "${tgt.title}" has no Job Folder, so they will stay where they are (link a folder on it first to move them)`
+    :`• Job Folder: ${plan.files.children.length} file(s)/folder(s) → "${tgt.title}" Job Folder / Merged from ${activityRef(src)}`;
+  const summary=`Merge "${src.title}" (${activityRef(src)}) into "${tgt.title}" (${activityRef(tgt)})?\n\nThis will move:\n• Design requests (GDRs): ${plan.gdrs.length}\n• Notes / discussion: ${plan.notes.length}\n• Job tickets: ${plan.tickets.length}\n${fileLine}\n\nThen "${src.title}" is ARCHIVED (not deleted), and both activities get a note:\n"Merged into ${activityRef(tgt)} by ${currentUser?.name||currentUserEmail||'you'} on ${new Date().toLocaleDateString('en-AU')}".`;
+  if(!confirm(summary))return;
+  await mergeActivityRun(src,tgt,plan);
+}
+async function mergeActivityRun(src,tgt,plan){
+  const msg=document.getElementById('mergeMsg-'+src.id);
+  const say=(t,cls='form-msg')=>{if(msg){msg.textContent=t;msg.className=cls;}};
+  const token=await getToken(true);
+  const failed=[];const moved={gdrs:0,notes:0,tickets:0,files:0};
+  const patch=async(url,body)=>{const r=await fetch(url,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw new Error('HTTP '+r.status);};
+  say('Moving design requests…');
+  for(const r of plan.gdrs){
+    const f={};if(r.activityId===String(src.spId))f.ActivityLookupId=Number(tgt.spId);if(r.suggestedActivityId===String(src.spId))f.SuggestedActivityLookupId=Number(tgt.spId);
+    try{await patchDesignRequest(r,f);if(f.ActivityLookupId)r.activityId=String(tgt.spId);if(f.SuggestedActivityLookupId)r.suggestedActivityId=String(tgt.spId);moved.gdrs++;}catch(e){failed.push(`GDR #${r.gdrNumber}: ${e.message}`);}
+  }
+  say('Moving notes…');
+  for(const c of plan.notes){
+    try{await patch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${LIST_IDS.comments}/items/${c.id}/fields`,{CampaignId:String(tgt.spId)});c.campaignId=String(tgt.spId);moved.notes++;}catch(e){failed.push(`Note ${c.id}: ${e.message}`);}
+  }
+  say('Moving job tickets…');
+  for(const t of plan.tickets){
+    try{await patch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${LIST_IDS.myTasks}/items/${t.id}/fields`,{CampaignLookupId:Number(tgt.spId)});t.campaignLookupId=String(tgt.spId);t.campaignLookup=tgt.title;moved.tickets++;}catch(e){failed.push(`Job ticket "${t.title}": ${e.message}`);}
+  }
+  if(plan.files&&plan.files.children.length&&tgt.jobFolderUrl){
+    say('Moving Job Folder files…');
+    try{
+      const dest=await jobFolderContents(tgt.jobFolderUrl,token);
+      const subName=`Merged from ${activityRef(src)}`;
+      let sub=dest.children.find(c=>c.folder&&c.name===subName);
+      if(!sub){
+        const r=await fetch(`https://graph.microsoft.com/v1.0/drives/${dest.driveId}/items/${dest.folderId}/children`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({name:subName,folder:{},'@microsoft.graph.conflictBehavior':'fail'})});
+        if(!r.ok)throw new Error('could not create the "'+subName+'" folder (HTTP '+r.status+')');
+        sub=await r.json();
+      }
+      for(const item of plan.files.children){
+        // 'rename' never overwrites: a clash becomes "name 1.ext".
+        const r=await fetch(`https://graph.microsoft.com/v1.0/drives/${plan.files.driveId}/items/${item.id}?@microsoft.graph.conflictBehavior=rename`,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({parentReference:{driveId:dest.driveId,id:sub.id}})});
+        if(r.ok)moved.files++;else failed.push(`File "${item.name}": HTTP ${r.status}`);
+      }
+    }catch(e){failed.push('Job Folder: '+e.message);}
+  }
+  const who=currentUser?.name||currentUserEmail||'Unknown';const when=new Date().toLocaleDateString('en-AU');
+  if(failed.length){
+    say(`Some things didn't move, so "${src.title}" was NOT archived. Moved: ${moved.gdrs} GDRs, ${moved.notes} notes, ${moved.tickets} job tickets, ${moved.files} files. Didn't move: ${failed.join(' · ')}. Fix the cause and run Merge again: it only moves what's left.`,'form-msg err');
+    renderApprovals&&renderApprovals();
+    return;
+  }
+  say('Archiving and adding notes…');
+  const noteText=`Merged into ${activityRef(tgt)} "${tgt.title}" by ${who} on ${when}. Moved ${moved.gdrs} GDRs, ${moved.notes} notes, ${moved.tickets} job tickets, ${moved.files} files.`;
+  const notesFailed=[];
+  try{await persistArchiveState(src,'MERGED','Merged into',`${activityRef(tgt)} "${tgt.title}"`);}catch(e){notesFailed.push('archive: '+e.message);}
+  try{if(!(await appendActivityNote(tgt,'MERGED IN',[`${activityRef(src)} "${src.title}" was merged into this activity by ${who} on ${when}.`])))notesFailed.push('note on target');}catch(e){notesFailed.push('note on target: '+e.message);}
+  for(const [ev,text] of [[src,noteText],[tgt,`${activityRef(src)} "${src.title}" was merged into this activity by ${who} on ${when}. Moved ${moved.gdrs} GDRs, ${moved.notes} notes, ${moved.tickets} job tickets, ${moved.files} files.`]]){
+    try{const r=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${LIST_IDS.comments}/items`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({fields:{Title:ev.title.substring(0,50),Comment:text,CampaignId:String(ev.spId)}})});if(!r.ok)notesFailed.push('discussion note on '+activityRef(ev));}catch(e){notesFailed.push('discussion note: '+e.message);}
+  }
+  renderApprovals&&renderApprovals();renderPipeline&&renderPipeline();
+  if(document.getElementById('campBody')?.offsetParent)renderCampaigns();
+  if(typeof showToast==='function')showToast(`Merged "${src.title}" into "${tgt.title}"${notesFailed.length?' (some notes could not be added: '+notesFailed.join(', ')+')':''}`);
+  closePop();showPop(tgt.id);
+}
 
 // ═══════════════════════════════════════
 // SEARCH
