@@ -343,7 +343,7 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
 31. Add a **Compose** named `Description`.
 
     ```
-    concat(if(empty(outputs('Venue_flag')), '', concat(outputs('Venue_flag'), decodeUriComponent('%0A%0A'))), body('Details_as_text'), decodeUriComponent('%0A%0A'), body('Content_as_text'), decodeUriComponent('%0A%0A'), 'Venue code on form: ', outputs('Venue_code'), decodeUriComponent('%0A'), 'First draft: ', outputs('First_Draft_raw'), ' · Final version: ', outputs('Final_Version_raw'), ' · Expected delivery: ', outputs('Expected_Delivery_raw'), decodeUriComponent('%0A'), 'GDR #', outputs('Submission_ID'), decodeUriComponent('%0A%0A'), 'Submitted by: ', outputs('Requester'), ' (', outputs('Requester_Email'), ')')
+    concat(if(empty(outputs('Venue_flag')), '', concat(outputs('Venue_flag'), decodeUriComponent('%0A%0A'))), body('Details_as_text'), decodeUriComponent('%0A%0A'), body('Content_as_text'), decodeUriComponent('%0A%0A'), 'Venue code on form: ', outputs('Venue_code'), decodeUriComponent('%0A'), 'First draft: ', outputs('First_Draft_raw'), ' · Final version: ', outputs('Final_Version_raw'), ' · Expected delivery: ', outputs('Expected_Delivery_raw'), decodeUriComponent('%0A'), 'GDR #', outputs('Submission_ID'), decodeUriComponent('%0A%0A'), 'Submitted by: ', outputs('Requester'), decodeUriComponent('%20%28'), outputs('Requester_Email'), decodeUriComponent('%29'))
     ```
 
     *What it does:* The activity description: any venue note, the details and content, the original dates, the GDR number, and a last "Submitted by:" line so the OS shows the requester.
@@ -389,7 +389,7 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
 36. Add a **Compose** named `Title_clean`.
 
     ```
-    replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(toLower(outputs('Project_Title')),',',' '),'.',' '),'&',' '),'-',' '),'–',' '),'!',' '),'?',' '),':',' '),'/',' '),'(',' '),')',' ')
+    replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(toLower(outputs('Project_Title')),',',' '),'.',' '),'&',' '),'-',' '),'–',' '),'!',' '),'?',' '),':',' '),'/',' '),decodeUriComponent('%28'),' '),decodeUriComponent('%29'),' ')
     ```
 
     *What it does:* The GDR title in lower case with punctuation turned into spaces, ready to split into words.
@@ -411,7 +411,7 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
     - **Edit in advanced mode**, then paste:
 
     ```
-    @and(not(contains(createArray('Archive','Archived','Cancelled'), coalesce(item()?['Status']?['Value'], ''))), or(greater(length(intersection(body('Keywords'), split(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(toLower(coalesce(item()?['Title'],'')),',',' '),'.',' '),'&',' '),'-',' '),'–',' '),'!',' '),'?',' '),':',' '),'/',' '),'(',' '),')',' '),' '))), 0), if(empty(outputs('First_Draft_date')), false, and(greaterOrEquals(ticks(outputs('First_Draft_date')), ticks(addDays(if(empty(item()?['BookletKey']), item()?['Start'], startOfMonth(item()?['Start'])), mul(-1, int(outputs('Settings_DateWindowDays')))))), lessOrEquals(ticks(outputs('First_Draft_date')), ticks(addDays(if(empty(item()?['BookletKey']), coalesce(item()?['End'], item()?['Start']), addDays(startOfMonth(addToTime(coalesce(item()?['End'], item()?['Start']), 1, 'Month')), -1)), int(outputs('Settings_DateWindowDays'))))))), if(empty(outputs('Final_Version_date')), false, and(greaterOrEquals(ticks(outputs('Final_Version_date')), ticks(addDays(if(empty(item()?['BookletKey']), item()?['Start'], startOfMonth(item()?['Start'])), mul(-1, int(outputs('Settings_DateWindowDays')))))), lessOrEquals(ticks(outputs('Final_Version_date')), ticks(addDays(if(empty(item()?['BookletKey']), coalesce(item()?['End'], item()?['Start']), addDays(startOfMonth(addToTime(coalesce(item()?['End'], item()?['Start']), 1, 'Month')), -1)), int(outputs('Settings_DateWindowDays'))))))), if(empty(outputs('Expected_Delivery_date')), false, and(greaterOrEquals(ticks(outputs('Expected_Delivery_date')), ticks(addDays(if(empty(item()?['BookletKey']), item()?['Start'], startOfMonth(item()?['Start'])), mul(-1, int(outputs('Settings_DateWindowDays')))))), lessOrEquals(ticks(outputs('Expected_Delivery_date')), ticks(addDays(if(empty(item()?['BookletKey']), coalesce(item()?['End'], item()?['Start']), addDays(startOfMonth(addToTime(coalesce(item()?['End'], item()?['Start']), 1, 'Month')), -1)), int(outputs('Settings_DateWindowDays')))))))))
+    @and(not(contains(createArray('Archive','Archived','Cancelled'), coalesce(item()?['Status']?['Value'], ''))), or(greater(length(intersection(body('Keywords'), split(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(toLower(coalesce(item()?['Title'],'')),',',' '),'.',' '),'&',' '),'-',' '),'–',' '),'!',' '),'?',' '),':',' '),'/',' '),decodeUriComponent('%28'),' '),decodeUriComponent('%29'),' '),' '))), 0), if(empty(outputs('First_Draft_date')), false, and(greaterOrEquals(ticks(outputs('First_Draft_date')), ticks(addDays(if(empty(item()?['BookletKey']), item()?['Start'], startOfMonth(item()?['Start'])), mul(-1, int(outputs('Settings_DateWindowDays')))))), lessOrEquals(ticks(outputs('First_Draft_date')), ticks(addDays(if(empty(item()?['BookletKey']), coalesce(item()?['End'], item()?['Start']), addDays(startOfMonth(addToTime(coalesce(item()?['End'], item()?['Start']), 1, 'Month')), -1)), int(outputs('Settings_DateWindowDays'))))))), if(empty(outputs('Final_Version_date')), false, and(greaterOrEquals(ticks(outputs('Final_Version_date')), ticks(addDays(if(empty(item()?['BookletKey']), item()?['Start'], startOfMonth(item()?['Start'])), mul(-1, int(outputs('Settings_DateWindowDays')))))), lessOrEquals(ticks(outputs('Final_Version_date')), ticks(addDays(if(empty(item()?['BookletKey']), coalesce(item()?['End'], item()?['Start']), addDays(startOfMonth(addToTime(coalesce(item()?['End'], item()?['Start']), 1, 'Month')), -1)), int(outputs('Settings_DateWindowDays'))))))), if(empty(outputs('Expected_Delivery_date')), false, and(greaterOrEquals(ticks(outputs('Expected_Delivery_date')), ticks(addDays(if(empty(item()?['BookletKey']), item()?['Start'], startOfMonth(item()?['Start'])), mul(-1, int(outputs('Settings_DateWindowDays')))))), lessOrEquals(ticks(outputs('Expected_Delivery_date')), ticks(addDays(if(empty(item()?['BookletKey']), coalesce(item()?['End'], item()?['Start']), addDays(startOfMonth(addToTime(coalesce(item()?['End'], item()?['Start']), 1, 'Month')), -1)), int(outputs('Settings_DateWindowDays')))))))))
     ```
 
     *What it does:* From the open activities at this venue (including ones made from a venue booklet), keeps those that aren't archived or cancelled AND either share a key word with the GDR title OR have a GDR deadline within Settings_DateWindowDays of the activity's dates (for booklet activities, of the activity's whole month).
@@ -695,7 +695,7 @@ Run this whenever you want to pull in GDR emails that arrived before Flow A exis
    - **Condition:** **fx** `greaterOrEquals(variables('Window_start'), formatDateTime(utcNow(),'yyyy-MM-dd'))` **is equal to** **fx** `true`
    - Open **Change limits** and set **Count** `120` (about two years of weeks).
 6. **Inside Do until,** work one week at a time. Outlook returns at most 25 emails per request, so weekly windows keep each request small.
-   1. Add **Get emails (V3)** (Office 365 Outlook):
+   1. Add **Get emails (V3)** (Office 365 Outlook) and rename it `Emails_week`:
       - **Folder:** `Inbox`
       - **Include Attachments:** `No`
       - **Top:** `25`
@@ -708,11 +708,11 @@ Run this whenever you want to pull in GDR emails that arrived before Flow A exis
 
     *What it does:* Searches one week of your inbox for Jotform GDR emails, starting at Window_start.
 
-   2. Add **Apply to each** over the **value** output of Get emails (V3), renamed `Each_email`. Leave **Concurrency** off, so the emails go one at a time. Inside it:
+   2. Add **Apply to each** over **fx** `body('Emails_week')?['value']`, renamed `Each_email`. Leave **Concurrency** off, so the emails go one at a time. Inside it:
       1. Add a **Compose** named `Body`: **fx** `items('Each_email')?['body']`
       2. Add a **Compose** named `Received`: **fx** `items('Each_email')?['receivedDateTime']`
       3. **Paste the copied `GDR_core` Scope** here, under `Received`.
-   3. **After Apply to each** (still inside Do until), add a **Condition**: **fx** `length(body('Get_emails_(V3)')?['value'])` **is equal to** `25`.
+   3. **After Apply to each** (still inside Do until), add a **Condition**: **fx** `length(body('Emails_week')?['value'])` **is equal to** `25`.
       - In "True", **Send an email (V2)** to yourself: "That week had 25 or more GDR emails, so some may have been missed. Re-run from " + **fx** `variables('Window_start')` + " with a shorter window."
    4. Add **Set variable** `Window_start` = **fx** `formatDateTime(addDays(variables('Window_start'),7),'yyyy-MM-dd')`.
 7. Select **Save**, then **Run**, and pick the **Since date**.
@@ -837,6 +837,7 @@ Other cases tested:
 | Create item fails on Venue being required | The Venue column is set as required in SharePoint | In `VenueMap`, use `"All Venues"` instead of `""` for that code |
 | Too many suggestions | Common words are counting as key words | Add them to **Match_StopWords** in the **OS Settings** list, or lower **Match_DateWindowDays** |
 | Too few suggestions | The window or word rules are too strict | Raise **Match_DateWindowDays** in OS Settings, or lower **Match_MinWordLength** |
+| Power Automate won't save a formula: "The input parameter(s) of operation '…' contains invalid expression(s)" | Some Power Automate versions reject a bracket typed inside quotes, e.g. `'('` | This guide writes brackets as `decodeUriComponent('%28')` for "(" and `decodeUriComponent('%29')` for ")", which give the same character. Copy the formula again from this guide. If you typed a bracket in quotes yourself, swap it the same way. |
 | Flow A fails at `Settings_map` | A Value in OS Settings isn't valid: a word list needs `["…","…"]` and numbers need no quotes | Fix the Value in the OS Settings list. Admin & Schema shows the current values. |
 | "Get items" on OS Settings fails | The list doesn't exist yet | **Admin & Schema → OS Settings list → Create** |
 | A GDR made a new activity although the booklet already had one | The booklet activity's title and month didn't match closely enough | Use **Merge into…** on the extra activity, or add the GDR to the booklet's activity with **Link to another…** |
