@@ -1973,6 +1973,7 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
       <div id="schemaChoiceChecks" style="margin-top:16px"></div>
       <div id="schemaStageCleanup" style="margin-top:16px"></div>
       <div id="schemaDesignRequests" style="margin-top:16px"></div>
+      <div id="schemaOsSettings" style="margin-top:16px"></div>
       <div id="schemaBookletCheck" style="margin-top:16px"></div>
       <div class="card" style="margin-top:16px">
         <div class="card-h"><span class="card-title">Add a column to any list</span></div>
@@ -6300,6 +6301,7 @@ async function loadCampaigns(){
         storedStageRaw,
         // Jotform submission ID, written by the Jotform → SharePoint integration (docs/GDR_AUTOMATION.md).
         jotformId:String(f.JotformSubmissionId||'').trim(),
+        sourceEmailId:String(f.SourceEmailId||'').trim(),
         // Marked by an approver: Done without a Post-Campaign Report (see confirmDone).
         noReportNeeded:/--- NO REPORT NEEDED /.test(String(f.Description||'')),
         // Set by "Send back" on Submissions; cleared the next time the activity is edited.
@@ -6332,6 +6334,8 @@ async function loadCampaigns(){
     }
     EVENTS.sort((a,b)=>a.start.localeCompare(b.start));
     await hydrateFeaturedImageUrls();
+    // Not awaited: artwork thumbnails for activities without a featured image fill in afterwards.
+    hydrateArtworkFallbacks();
     const el=document.getElementById('ovSub');
     if(el)el.textContent=`${EVENTS.length} activities loaded · ${new Date().toLocaleTimeString('en-AU',{hour:'2-digit',minute:'2-digit'})}`;
   }catch(e){console.error('SP error:',e);showError(e.message);}
@@ -7823,6 +7827,79 @@ async function resolveFeaturedImageUrl(ev){
   }catch(e){console.warn('Could not resolve a fresh thumbnail for',key,e);}
   return ev.eventImageUrl||ev.legacyEventImageUrl||ev.artworkFile||'';
 }
+// ═══ Artwork fallback thumbnails ═══
+// Activities with no featured image (EventImageRef) still often have artwork: an Artwork File link,
+// a Linked Artwork Folder, or Luca's files filed into "GDR <number>" subfolders of the Job Folder.
+// This finds the newest image there (or, failing that, the newest PDF) and uses its Graph thumbnail
+// as the card picture. It runs in the background after load (never delays the calendar), at most
+// 3 lookups at once, and caches per browser session. The result lives only in memory as
+// ev.artworkThumb: it never counts as a featured photo for the Go Live checks.
+function activityThumbUrl(ev){return ev?.eventImageUrl||ev?.artworkThumb||ev?.artworkFile||'';}
+const _artThumbMem={};
+function _artThumbCacheGet(k){if(_artThumbMem[k]!==undefined)return _artThumbMem[k];try{const v=JSON.parse(sessionStorage.getItem('marlin_artthumb_'+k)||'null');if(v&&Date.now()-v.t<50*60*1000){_artThumbMem[k]=v.u;return v.u;}}catch(e){}return undefined;}
+function _artThumbCacheSet(k,u){_artThumbMem[k]=u;try{sessionStorage.setItem('marlin_artthumb_'+k,JSON.stringify({u,t:Date.now()}));}catch(e){}}
+async function _thumbOf(driveId,itemId,token){
+  const r=await fetch(`https://graph.microsoft.com/v1.0/drives/${driveId}/items/${itemId}/thumbnails`,{headers:{Authorization:'Bearer '+token}});
+  if(!r.ok)return'';const d=await r.json();const t=d.value?.[0];return t?.large?.url||t?.medium?.url||t?.small?.url||'';
+}
+async function _listChildren(driveId,itemId,token){
+  const r=await fetch(`https://graph.microsoft.com/v1.0/drives/${driveId}/items/${itemId}/children?$select=id,name,file,folder,lastModifiedDateTime&$top=200`,{headers:{Authorization:'Bearer '+token}});
+  if(!r.ok)return[];return(await r.json()).value||[];
+}
+// Newest image (else newest PDF) in a folder; with gdrOnly, only inside its "GDR …" / "Merged from …" subfolders.
+async function _newestArtworkIn(folderUrl,token,gdrOnly){
+  const folder=await fetchSharedDriveItem(folderUrl,token,'?$select=id,parentReference,folder');
+  const driveId=folder.parentReference?.driveId;if(!driveId||!folder.folder)return'';
+  const top=await _listChildren(driveId,folder.id,token);
+  let files=gdrOnly?[]:top.filter(c=>c.file);
+  for(const sub of top.filter(c=>c.folder&&/^(GDR |Merged from |Artwork \d)/i.test(c.name)))files=files.concat((await _listChildren(driveId,sub.id,token)).filter(c=>c.file));
+  const newest=list=>list.sort((a,b)=>String(b.lastModifiedDateTime).localeCompare(String(a.lastModifiedDateTime)))[0];
+  const pick=newest(files.filter(f=>/^image\//.test(f.file?.mimeType||'')||/\.(jpe?g|png|gif|webp)$/i.test(f.name)))||newest(files.filter(f=>/pdf/i.test(f.file?.mimeType||'')||/\.pdf$/i.test(f.name)));
+  return pick?_thumbOf(driveId,pick.id,token):'';
+}
+async function resolveArtworkFallback(ev,token){
+  const sources=[];
+  if(ev.artworkFile)sources.push(['file',ev.artworkFile]);
+  if(ev.linkedArtworkFolderUrl)sources.push(['folder',ev.linkedArtworkFolderUrl]);
+  if(ev.jobFolderUrl)sources.push(['gdr',ev.jobFolderUrl]);
+  for(const [kind,url] of sources){
+    const key=kind+':'+url;
+    const cached=_artThumbCacheGet(key);
+    if(cached!==undefined){if(cached)return cached;continue;}
+    let found='';
+    try{
+      if(kind==='file'){const item=await fetchSharedDriveItem(url,token,'?$select=id,parentReference,file');if(item?.file&&item.parentReference?.driveId)found=await _thumbOf(item.parentReference.driveId,item.id,token);}
+      else found=await _newestArtworkIn(url,token,kind==='gdr');
+    }catch(e){found='';}
+    _artThumbCacheSet(key,found);
+    if(found)return found;
+  }
+  return'';
+}
+let _artFallbackRunning=false,_artFallbackRerender=null;
+async function hydrateArtworkFallbacks(){
+  if(_artFallbackRunning||!isAuthed||isPreviewMode)return;
+  _artFallbackRunning=true;
+  try{
+    const cutoff=(()=>{const d=new Date();d.setDate(d.getDate()-31);return toLocalISODate(d);})();
+    const todo=EVENTS.filter(e=>!e.eventImageRef&&!e.eventImageUrl&&!e.artworkThumb&&!isArchived(e)&&String(e.end||e.start||'')>=cutoff&&(e.artworkFile||e.linkedArtworkFolderUrl||e.jobFolderUrl));
+    if(!todo.length)return;
+    const token=await getToken();
+    let i=0;
+    const worker=async()=>{while(i<todo.length){const ev=todo[i++];const u=await resolveArtworkFallback(ev,token);if(u){ev.artworkThumb=u;_scheduleArtworkRerender();}}};
+    await Promise.all(Array.from({length:Math.min(3,todo.length)},worker));
+  }catch(e){console.warn('Artwork fallback thumbnails failed:',e);}
+  finally{_artFallbackRunning=false;}
+}
+// Redraw the visible picture-heavy views once a burst of thumbnails has arrived.
+function _scheduleArtworkRerender(){
+  clearTimeout(_artFallbackRerender);
+  _artFallbackRerender=setTimeout(()=>{
+    if(document.getElementById('p-calendar')?.classList.contains('active')&&typeof renderCalendar==='function')renderCalendar();
+    if(document.getElementById('p-artwork')?.classList.contains('active')&&typeof renderArtwork==='function')renderArtwork();
+  },700);
+}
+
 // Finds every <img data-img-ref-ev> inside scopeSelector and swaps in a freshly-resolved thumbnail
 // for any Activity that has a stable image reference. Safe to call after any render that includes
 // featured-image <img> tags — a no-op for Activities without a reference.
@@ -12050,7 +12127,7 @@ function renderMonthlyDealsLoadedCard(ev){
   // Venue — straight from the Activity's own Venue field on the submit form (including "All
   // Venues" as a real, worth-showing value), not blanked out or re-derived.
   const fields=[['Supplier',evSupplierName(ev)],['Product',product],['Running',running],['Venue',ev.venue||'']];
-  const artworkUrl=ev.eventImageUrl||ev.artworkFile||'';
+  const artworkUrl=activityThumbUrl(ev);
   return`<div style="display:flex;border-radius:var(--radius-sm);overflow:hidden;margin-bottom:10px;border:1px solid var(--border)">
     <div style="flex:0 0 260px;background:var(--navy-900);padding:14px;display:flex;gap:12px;align-items:center;cursor:pointer" onclick="showPop(${ev.id})">
       <div style="display:flex;flex-direction:column;gap:5px;min-width:0;flex:1">
@@ -12425,7 +12502,7 @@ function calCarouselScroll(id,dir){const el=document.getElementById(id);if(el)el
 // One carousel card: the whole A4 artwork (not cropped); without artwork, the Loaded Rewards logo
 // for Loaded jobs, otherwise a pale venue-tint card with the title. A broken image falls back too.
 function calCarouselCard(ev){
-  const art=ev.eventImageUrl||ev.artworkFile||'';
+  const art=activityThumbUrl(ev);
   const loaded=isLoadedBranded(ev)||calChipIcon(ev)==='★';
   const title=(calChipIcon(ev)==='★'?'★ ':'')+ev.title;
   const fallback=loaded&&isLoadedBranded(ev)
@@ -12452,7 +12529,7 @@ function calChipIcon(ev){
 function calEvtHover(e,evId){
   calEvtHoverOut();
   const ev=EVENTS.find(x=>String(x.id)===String(evId));if(!ev)return;
-  const url=ev.eventImageUrl||ev.artworkFile||'';
+  const url=activityThumbUrl(ev);
   const card=document.createElement('div');
   card.className='cal-hover-card';
   card.id='calHoverCard';
@@ -12586,7 +12663,7 @@ function calOverviewThumb(ev,artworkUrl,icon){
   return`<div class="ov-thumb ov-thumb-art" data-fb="${escapeAttr(fallback)}"><img src="${escapeAttr(artworkUrl)}" alt="" onerror="this.parentElement.outerHTML=this.parentElement.dataset.fb"></div>`;
 }
 function calOverviewCard(ev,status){
-  const artworkUrl=ev.eventImageUrl||ev.artworkFile||'';
+  const artworkUrl=activityThumbUrl(ev);
   const icon=ev.loadedRewards?'★':ev.businessStream==='Functions'?'◆':ev.ticketed?'▣':ev.supplierInvolved?'⇄':ev.eventFormat==='Sporting Screening'?'◎':calTypeIcon(ev);
   const colors={action:'var(--attention)',starting:'var(--positive)',ending:'var(--gold)',live:'var(--accent)',upcoming:'var(--text3)',ended:'var(--text3)'};
   const color=colors[status.key]||'var(--text3)';
@@ -12837,7 +12914,7 @@ function renderCalendarDay(){
         const icon=ev.loadedRewards?'★':ev.businessStream==='Functions'?'◆':ev.ticketed?'▣':ev.supplierInvolved?'⇄':ev.eventFormat==='Sporting Screening'?'◎':(calTypeIcon(ev)||'▦');
         const health=healthCheck(ev);
         const color=calEvtColor(ev);
-        const artworkUrl=ev.eventImageUrl||ev.artworkFile||'';
+        const artworkUrl=activityThumbUrl(ev);
         // Visual card, not a pill — half artwork, half detail, so the Day view actually shows what
         // the activity looks like instead of just its text. No artwork yet → a coloured (Brand/
         // Venue) placeholder panel with the activity-type icon, rather than leaving it blank.
@@ -14997,7 +15074,7 @@ function gdrRef(ev){
   const nums=[...new Set([ev?.jotformId,...(typeof gdrsForActivity==='function'?gdrsForActivity(ev).map(r=>r.gdrNumber):[])].filter(Boolean))];
   return nums.length?'GDR '+nums.map(n=>'#'+n).join(', '):'';
 }
-function activityRefHtml(ev){const r=activityRef(ev);const g=gdrRef(ev);return (r?`<span class="tag t-gr" style="font-size:10px;font-variant-numeric:tabular-nums" title="Activity reference — keep [${r}] in email subjects about this activity">${r}</span>`:'')+(g?` <span class="tag t-gr" style="font-size:10px;font-variant-numeric:tabular-nums" title="Jotform submission ID of the Graphic Design Request">${escapeAttr(g)}</span>`:'')+(ev?.bookletKey?` <span class="tag t-a" style="font-size:10px" title="Created by the booklet flow from the venue's Venue Activation Booklet. Check it, then approve as usual.">From booklet</span>`:'');}
+function activityRefHtml(ev){const r=activityRef(ev);const g=gdrRef(ev);return (r?`<span class="tag t-gr" style="font-size:10px;font-variant-numeric:tabular-nums" title="Activity reference — keep [${r}] in email subjects about this activity">${r}</span>`:'')+(g?` <span class="tag t-gr" style="font-size:10px;font-variant-numeric:tabular-nums" title="Jotform submission ID of the Graphic Design Request">${escapeAttr(g)}</span>`:'')+(ev?.bookletKey?` <span class="tag t-a" style="font-size:10px" title="Created by the booklet flow from the venue's Venue Activation Booklet. Check it, then approve as usual.">From booklet</span>`:'')+(ev?.sourceEmailId?` <span class="tag t-gr" style="font-size:10px" title="Created by the Flag to file flow from an email you flagged in Outlook">From flagged email</span>`:'');}
 function activityFromRef(text){
   const t=String(text||'');
   const a=t.match(/\bA-?(\d{1,7})\b/i);if(a){const ev=EVENTS.find(e=>String(e.spId)===a[1]);if(ev)return ev;}
@@ -15452,7 +15529,7 @@ function renderArtwork(){
   if(!isAuthed)return;
   const feed=document.getElementById('artworkFeed'),stats=document.getElementById('artworkStats');if(!feed||!stats)return;
   const active=EVENTS.filter(e=>!isArchived(e)&&e.start);
-  const imageFor=e=>e.eventImageUrl||e.artworkFile||'';
+  const imageFor=e=>activityThumbUrl(e);
   const fillSelect=(id,placeholder,values)=>{
     const el=document.getElementById(id);if(!el)return'';const current=el.value;
     el.innerHTML=`<option value="">${placeholder}</option>`+values.map(([v,l])=>`<option value="${escapeAttr(String(v))}">${escapeAttr(l)}</option>`).join('');
@@ -16722,6 +16799,7 @@ const SCHEMA_KNOWN_GAPS=[
   {listKey:'ideas',name:'PromotedActivityId',displayName:'Promoted Activity Id',type:'number',purpose:'Links an idea to the real Activity created from it via "Continue Brief", so reopening a promoted idea opens that Activity instead of letting it be promoted twice.'},
   {listKey:'campaigns',name:'BookletKey',displayName:'Booklet Key',type:'text',purpose:'Venue Activation Booklet check: set by the "Booklet → OS check" flow on activities it creates from a booklet row (venue|month|title), so a re-run never creates the same activity twice. Activities with it are tagged "From booklet". See docs/BOOKLET_CHECK.md.'},
   {listKey:'campaigns',name:'JotformSubmissionId',displayName:'Jotform Submission ID',type:'text',purpose:'GDR intake: the Jotform submission ID ({id}), written by Jotform\'s SharePoint integration. Shown as "GDR #…" next to the A-number, and used by the artwork flow to match Luca\'s reply to the right activity. Text, not Number, because Jotform IDs are 19 digits.'},
+  {listKey:'campaigns',name:'SourceEmailId',displayName:'Source Email Id',type:'text',purpose:'Flag to file flow: the Outlook internetMessageId of the flagged email an activity was created from. The flow checks it first, so re-flagging the same email never creates a second activity. The OS shows a "From flagged email" tag when it is set.'},
   {listKey:'campaigns',name:'SentBackNote',displayName:'Sent Back Note',type:'text',purpose:'Set by "Send back" on Submissions: the reason, who sent it back and when. Shows "Sent back — waiting on submitter" on the Submissions card, and is cleared the next time the activity is edited. Without it, the send-back message still reaches the submitter, but the card status only lasts until the page reloads.'},
   {listKey:'campaigns',name:'DesignJobCreated',displayName:'Design Job Created',type:'yesno',purpose:'Marks that approval has already created this activity\'s proposed work items, so re-approving never creates a second set. Already read by the Hub; this is the first time anything writes to it.'},
   {listKey:'campaigns',name:'WebStatus',displayName:'Web Status',type:'choice',choices:'Not Required, To Do, In Progress, Done',purpose:'Build Channels checklist — Didier’s web build status.'},
@@ -16944,6 +17022,7 @@ async function renderSchemaTools(forceRefresh){
     await renderSchemaChoiceChecks(token);
     renderStageCleanup();
     renderDesignRequestsSetup();
+    renderOsSettingsSetup();
     renderBookletCheckSetup();
   }catch(e){
     gapsEl.innerHTML=`<div class="card"><div class="card-body" style="padding:20px;color:var(--red)">Could not check columns: ${escapeAttr(e.message)}</div></div>`;
@@ -17062,6 +17141,83 @@ async function createDesignRequestsList(btn){
   if(m){m.textContent=failures.length?`Some steps failed: ${failures.join(' · ')}`:'✓ Design Requests list ready.';m.className=failures.length?'form-msg err':'form-msg ok';}
 }
 
+// ═══ OS Settings list ═══
+// Shared settings read by the Power Automate flows (GDR Flow A and the Venue Activation Booklet
+// check), so both match activities by the same rules. One row per setting: Title = key, Value =
+// JSON (a number or an array), Notes = plain-English help. Owned here; flows read it by name.
+const OS_SETTINGS_LIST_NAME='OS Settings';
+const OS_SETTINGS_DEFAULTS=[
+  {key:'Match_StopWords',value:JSON.stringify(["the", "and", "for", "with", "new", "night", "nights", "special", "specials", "promo", "promotion", "event", "events", "sunday", "sundays", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "week", "weekly", "month", "monthly", "menu", "poster", "posters", "social", "post", "posts", "artwork", "design", "venue", "bar"]),notes:'Common words that never count as a matching key word between a GDR or booklet row and an activity title. A JSON list: keep the square brackets, quotes and commas, e.g. ["the","and","night"].'},
+  {key:'Match_MinWordLength',value:'3',notes:'Title words shorter than this are ignored when matching (3 keeps short words like IPA, NYE, BBQ).'},
+  {key:'Match_DateWindowDays',value:'14',notes:'How many days either side of an activity\'s dates a GDR deadline or booklet date can fall and still suggest a match. 0 turns date matching off.'},
+];
+let OS_SETTINGS_LIST_ID='';
+async function resolveListIdByName(name,token){
+  const norm=v=>String(v||'').toLowerCase().replace(/\s+/g,'');
+  let next=`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists?$select=id,displayName,name&$top=200`;
+  while(next){
+    const res=await fetch(next,{headers:{Authorization:'Bearer '+token}});
+    if(!res.ok)throw new Error('could not read the site\'s lists (HTTP '+res.status+')');
+    const data=await res.json();
+    const hit=(data.value||[]).find(l=>norm(l.displayName)===norm(name)||norm(l.name)===norm(name));
+    if(hit)return hit.id;
+    next=data['@odata.nextLink']||'';
+  }
+  return'';
+}
+async function renderOsSettingsSetup(){
+  const el=document.getElementById('schemaOsSettings');if(!el)return;
+  let rows=[],missingCols=[],err='';
+  try{
+    const token=await getToken();
+    OS_SETTINGS_LIST_ID=OS_SETTINGS_LIST_ID||await resolveListIdByName(OS_SETTINGS_LIST_NAME,token);
+    if(OS_SETTINGS_LIST_ID){
+      const cols=await fetchListColumnsRaw(OS_SETTINGS_LIST_ID,token);
+      missingCols=['Value','Notes'].filter(n=>!cols.some(c=>c.name===n));
+      rows=await fetchGraphItems(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${OS_SETTINGS_LIST_ID}/items?expand=fields&$top=200`,token);
+    }
+  }catch(e){err=e.message;}
+  const have=new Set(rows.map(r=>String(r.fields?.Title||'')));
+  const missingRows=OS_SETTINGS_DEFAULTS.filter(d=>!have.has(d.key));
+  const valueOf=k=>rows.find(r=>r.fields?.Title===k)?.fields?.Value;
+  el.innerHTML=`<div class="card"><div class="card-h"><span class="card-title">OS Settings list (shared matching rules)</span></div><div class="card-body" style="padding:14px 16px">
+    <div class="u-meta" style="margin-bottom:8px">Rules the Power Automate flows use to suggest which activity a GDR or booklet row belongs to. Both the GDR flow and the booklet check read this list, so change a rule here once and both follow it. Edit values in the SharePoint list.</div>
+    ${err?`<div class="form-msg err">${escapeAttr(err)}</div>`
+      :!OS_SETTINGS_LIST_ID?`<div style="font-size:13px;margin-bottom:10px">The <strong>OS Settings</strong> list doesn't exist yet.</div><button class="btn btn-p" onclick="createOsSettingsList(this)">Create the OS Settings list</button>`
+      :(missingCols.length||missingRows.length)?`<div style="font-size:13px;margin-bottom:10px">The list exists, but ${[missingCols.length?`column${missingCols.length>1?'s':''} ${missingCols.join(', ')}`:'',missingRows.length?`setting${missingRows.length>1?'s':''} ${missingRows.map(r=>r.key).join(', ')}`:''].filter(Boolean).join(' and ')} ${missingCols.length+missingRows.length>1?'are':'is'} missing.</div><button class="btn btn-p" onclick="createOsSettingsList(this)">Add what's missing (with default values)</button>`
+      :`<div style="font-size:13px">✓ Ready. Current values: ${OS_SETTINGS_DEFAULTS.map(d=>`<div class="u-meta"><strong>${d.key}</strong>: ${escapeAttr(String(valueOf(d.key)??'').slice(0,160))}</div>`).join('')}</div>`}
+    <div id="osSettingsMsg" class="form-msg"></div></div></div>`;
+}
+async function createOsSettingsList(btn){
+  if(!canAccessPanel('schema'))return;
+  if(!OS_SETTINGS_LIST_ID&&!confirm(`Create the SharePoint list "${OS_SETTINGS_LIST_NAME}" with columns Value and Notes, and these settings?\n\n${OS_SETTINGS_DEFAULTS.map(d=>'• '+d.key+' = '+(d.value.length>60?d.value.slice(0,60)+'…':d.value)).join('\n')}`))return;
+  btn.disabled=true;btn.textContent='Working…';
+  const failures=[];
+  try{
+    const token=await getToken(true);
+    if(!OS_SETTINGS_LIST_ID){
+      const res=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({displayName:OS_SETTINGS_LIST_NAME,list:{template:'genericList'}})});
+      if(!res.ok)throw new Error('Could not create the list: HTTP '+res.status+' '+(await res.text()).substring(0,200));
+      OS_SETTINGS_LIST_ID=(await res.json()).id;
+    }
+    const cols=(await fetchListColumnsRaw(OS_SETTINGS_LIST_ID,token)).map(c=>c.name);
+    for(const def of [{name:'Value',displayName:'Value',text:{allowMultipleLines:true}},{name:'Notes',displayName:'Notes',text:{allowMultipleLines:true}}]){
+      if(cols.includes(def.name))continue;
+      const r=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${OS_SETTINGS_LIST_ID}/columns`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(def)});
+      if(!r.ok)failures.push(`${def.displayName}: HTTP ${r.status}`);
+    }
+    const items=await fetchGraphItems(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${OS_SETTINGS_LIST_ID}/items?expand=fields&$top=200`,token);
+    const have=new Set(items.map(r=>String(r.fields?.Title||'')));
+    for(const d of OS_SETTINGS_DEFAULTS){
+      if(have.has(d.key))continue; // never overwrite a value already set
+      const r=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${OS_SETTINGS_LIST_ID}/items`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({fields:{Title:d.key,Value:d.value,Notes:d.notes}})});
+      if(!r.ok)failures.push(`${d.key}: HTTP ${r.status}`);
+    }
+  }catch(e){failures.push(e.message);}
+  await renderOsSettingsSetup();
+  const m=document.getElementById('osSettingsMsg');
+  if(m){m.textContent=failures.length?`Some steps failed: ${failures.join(' · ')}`:'✓ OS Settings ready.';m.className=failures.length?'form-msg err':'form-msg ok';}
+}
 // ═══ Booklet Check list ═══
 // Written by the "Booklet → OS check" Power Automate flow (docs/BOOKLET_CHECK.md): one row per difference,
 // per Loaded activity missing from a booklet, and per problem in a booklet's layout. DiffKey keeps re-runs
@@ -17238,8 +17394,16 @@ async function keepDesignRequestSeparate(drId,btn){
     const created=await res.json();
     await patchDesignRequest(r,{ActivityLookupId:Number(created.id),Status:'Linked'});
     r.activityId=String(created.id);r.status='Linked';
-    await loadCampaigns();renderApprovals();
-    if(typeof showToast==='function')showToast(`Created "${fields.Title}" (A-${created.id}) in Submissions and linked GDR #${r.gdrNumber}`);
+    await loadCampaigns();
+    // Give the new activity its Job Folder straight away, so Luca's artwork has somewhere to go.
+    const newEv=EVENTS.find(e=>String(e.spId)===String(created.id));
+    let folder={error:'activity not loaded yet'};
+    if(newEv&&!newEv.jobFolderUrl){
+      try{const url=await createJobFolderFor(newEv.spId,suggestedJobFolderName(newEv),await getToken(true));newEv.jobFolderUrl=url;folder={url};}
+      catch(e){folder={error:e.message};}
+    }else if(newEv)folder={url:newEv.jobFolderUrl};
+    renderApprovals();
+    if(typeof showToast==='function')showToast(`Created "${fields.Title}" (A-${created.id}) in Submissions and linked GDR #${r.gdrNumber}${folder.url?', with its Job Folder':` (Job Folder not created: ${folder.error}; the approval flow will make it)`}`);
   }catch(e){alert('Could not create the activity: '+e.message);}
   if(btn){btn.disabled=false;btn.textContent='Keep separate';}
 }
@@ -17399,6 +17563,7 @@ async function addMissingSchemaChoices(listKey,name){
     await renderSchemaChoiceChecks(token);
     renderStageCleanup();
     renderDesignRequestsSetup();
+    renderOsSettingsSetup();
     renderBookletCheckSetup();
   }catch(e){alert('Could not update choices: '+e.message);}
 }

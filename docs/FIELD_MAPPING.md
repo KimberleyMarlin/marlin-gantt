@@ -20,6 +20,7 @@ This audit covers the Activity submission form in `index.html`, the `Marketing &
 | Initial workflow | `WorkflowStage` | `stage` | Always `Intake` on create |
 | Initial status | `Status` | `status` | Always `Active` on create |
 | Jotform submission ID | `JotformSubmissionId` (text) | `jotformId` | Written by the Jotform → SharePoint integration for Graphic Design Requests; shown as "GDR #…" (docs/GDR_AUTOMATION.md) |
+| Source email (flagged) | `SourceEmailId` (text) | `sourceEmailId` | Written by the Flag to file flow (Flow B2) when it creates an activity from a flagged email: the email's internetMessageId. Re-flagging the same email finds this activity instead of creating another. Shows a "From flagged email" tag (docs/GDR_AUTOMATION.md) |
 
 ## Conditional mapping
 
@@ -69,3 +70,15 @@ Created from **Admin & Schema → Design Requests list (GDRs)**. The OS finds it
 | Activity | `Activity` | Lookup → Activities | The linked activity |
 | Suggested Activity | `SuggestedActivity` | Lookup → Activities | A suggested match, never linked automatically |
 | Status | `Status` | Choice | New, Suggested, Linked, In design, Artwork received, Closed |
+
+## OS Settings list (shared matching rules)
+
+Created from **Admin & Schema → OS Settings list**, which adds any missing rows with default values and never overwrites a value already set. The OS owns the list. The Power Automate flows read it by name: GDR Flow A, and the Venue Activation Booklet check.
+
+| Title (key) | Value | Default |
+|---|---|---|
+| `Match_StopWords` | JSON array of words that never count as a matching key word | the built-in list in `docs/GDR_AUTOMATION.md` |
+| `Match_MinWordLength` | Number. Shorter title words are ignored. | `3` |
+| `Match_DateWindowDays` | Number. Days either side of an activity's dates (its whole month, for booklet activities) within which a deadline suggests a match. | `14` |
+
+Columns: `Title` (key), `Value` (multi-line text holding JSON), `Notes` (plain-English help).
