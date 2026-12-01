@@ -11,7 +11,8 @@ Updated 30 Nov 2026. This uses **Power Automate with standard connectors only** 
    - **If it finds none,** it creates a new activity in **Submissions** and links the GDR to it: the status becomes **Linked**.
 4. **You approve the activity in the OS as usual.** Job tickets are created, and the Job Folder flow makes its folder.
 5. **Luca replies with the artwork attached.** **Flow B** finds the GDR from the quoted Jotform email in his reply, then saves the files into the linked activity's Job Folder, in a subfolder called **GDR <number>**. It sets the GDR to **Artwork received**, marks the activity **Artwork received**, and posts a note on it.
-6. **The Catch-up flow** processes older GDR emails from a date you choose. It's safe to run more than once, because it skips GDRs that are already logged.
+6. **Flag to file (Flow B2):** flag any email in Outlook, and the flow checks whether the work is already in the OS. If there's one clear match it files the artwork there. If there's a possible match it asks you. If there's nothing it creates the activity at Submissions, with its Job Folder.
+7. **The Catch-up flow** processes older GDR emails from a date you choose. It's safe to run more than once, because it skips GDRs that are already logged.
 
 ## What you need before you start
 
@@ -21,7 +22,7 @@ Tick these off first. Setting up the flows takes about an hour.
 - [ ] **Edit access to the Marketing SharePoint site.** That's the Activities list, Activity Comments, Documents and the new Design Requests list. You already have this if you can edit activities in the OS.
 - [ ] **Create the Design Requests list:** OS → **Admin & Schema** → **Design Requests list (GDRs)** → **Create the Design Requests list**. It should then say "✓ Ready".
 - [ ] **Create the OS Settings list:** OS → **Admin & Schema** → **OS Settings list** → **Create the OS Settings list**. This holds the shared matching rules.
-- [ ] **Create the Jotform Submission ID column on Activities:** OS → **Admin & Schema** → **Proposed SharePoint columns** → **Add missing**. Check that **Jotform Submission ID** is in the list it shows.
+- [ ] **Create the Jotform Submission ID column on Activities:** OS → **Admin & Schema** → **Proposed SharePoint columns** → **Add missing**. Check that **Jotform Submission ID** and **Source Email Id** are in the list it shows.
 - [ ] **Create a GDR Inbox folder.** In SharePoint, go to **Documents → 00. Marketing OS Files → + New → Folder** and name it `GDR Inbox`. Anything that can't be matched lands here, so nothing is lost.
 - [ ] **Luca's exact email address.** Open one of his emails and copy the sender address. The guide shows `LUCA_EMAIL_HERE` wherever you need it.
 - [ ] **One GDR email from Jotform in your inbox to check against.**
@@ -475,7 +476,7 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
     trim(if(endsWith(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' ')),'...'), substring(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' ')), 0, sub(length(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' '))), 3)), if(endsWith(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' ')),'..'), substring(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' ')), 0, sub(length(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' '))), 2)), if(endsWith(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' ')),'.'), substring(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' ')), 0, sub(length(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' '))), 1)), trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' '))))))
     ```
 
-    *What it does:* The title with the characters SharePoint forbids in folder names removed (" * : < > ? / \ |), double spaces closed up and any trailing full stops dropped.
+    *What it does:* The title made safe for a folder name: no " * : < > ? / \ | characters, no double spaces, no dots at the end.
 
        - Add a **Compose** named `Folder_name`.
 
@@ -516,6 +517,14 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
    - **From:** `LUCA_EMAIL_HERE`
    - **Include Attachments:** `Yes`
    - **Only with Attachments:** `Yes`
+
+   Then, under the trigger and **before** the Scope below, add these. Flow B2 needs them, and B2 is a copy of this flow.
+   - **Flow A's settings steps:** `OS_Settings`, `Settings_pairs`, `Settings_map`, `Settings_StopWords`, `Settings_MinWordLength`, `Settings_DateWindowDays`, `VenueMap`, `VenueNotes` and `FolderVenueCodes`. Copy each from Flow A (**… → Copy to my clipboard**, then **+ → Paste an action**).
+   - A **Compose** named `Hub_URL`, pasted as plain text: the address you open the OS at, e.g. `https://…/index.html`. Emails use it to link to activities.
+   - A **Compose** named `Mode`, pasted as plain text: `hold`. (Flow B2 changes it to `match`.)
+   - **Initialize variable** (Variables): **Name** `Target_activity`, **Type** `String`, **Value** left blank.
+
+   **Already built Flow B?** Add these four, then the changes marked **(new)** in steps 13, 16, B3a and B4.
 
 ### B2. Work out the GDR
 
@@ -588,6 +597,8 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
 
     *What it does:* The linked activity: the GDR's Activity column, or [A-1234] from the subject if Luca used the Request artwork email. Blank if neither.
 
+
+    **(new)** Then add **Set variable**: **Name** `Target_activity`, **Value** **fx** `outputs('ActivityID')`. From here on, the flow uses this variable, so Flow B2 can fill it in when it finds or creates the activity.
 14. Add a **Compose** named `GDR_label`. With **fx**, paste:
 
     ```
@@ -604,7 +615,7 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
 
 ### B3. Not linked yet: hold it in GDR Inbox
 
-16. Add a **Condition**: **fx** `empty(outputs('ActivityID'))` **is equal to** **fx** `true`. In **"True"**:
+16. Add a **Condition**: **fx** `empty(variables('Target_activity'))` **is equal to** **fx** `true` **(new: it used to check `outputs('ActivityID')`)**. In **"True"**:
     1. Add **Apply to each** over **fx** `body('Real_attachments')`, renamed `Save_held`. Inside it, add **Create file**:
        - **Folder Path:** **fx** `concat('/Shared Documents/00. Marketing OS Files/GDR Inbox/', outputs('GDR_label'))`
        - **File Name:** **fx** `concat(formatDateTime(convertTimeZone(triggerOutputs()?['body/receivedDateTime'],'UTC','W. Australia Standard Time'),'yyyy-MM-dd HHmm'), ' – ', items('Save_held')?['name'])`
@@ -614,9 +625,243 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
        - **Body:** "Saved to GDR Inbox/" + **fx** `outputs('GDR_label')`. "Link the GDR to an activity, then move the files across."
     3. Add **Terminate**, **Succeeded**.
 
+### B3a. Flag to file: check the OS (runs only in Flow B2)
+
+These steps only run when `Mode` is `match`, which is only in Flow B2. Build them here in Flow B anyway, so the two flows stay identical: B2 is a copy of this flow.
+
+Inside step 16's **"True"** branch, **before** the steps above, add a **Condition**: **fx** `outputs('Mode')` **is equal to** `match`. Drag steps 16.1–16.3 (save to GDR Inbox, email, Terminate) into its **"False"** branch. In its **"True"** branch, add the following.
+
+**First, has this email already made an activity?**
+
+1. Add a **Compose** named `Email_ID`.
+
+    ```
+    coalesce(triggerOutputs()?['body/internetMessageId'], triggerOutputs()?['body/id'])
+    ```
+
+    *What it does:* The email's permanent ID. It stays the same if you flag the email again, or move it.
+
+2. Add a **Compose** named `Flag_dupe_filter`.
+
+    ```
+    concat('SourceEmailId eq ''', replace(outputs('Email_ID'),'''',''''''), '''')
+    ```
+
+    *What it does:* Looks for an activity already created from this email.
+
+3. Add **Get items** on `Marketing & Activations 2026`, renamed `Already_from_email`. **Filter Query:** **fx** `outputs('Flag_dupe_filter')`. **Top Count:** `1`.
+4. Add a **Condition**: **fx** `empty(body('Already_from_email')?['value'])` **is equal to** **fx** `false`.
+   - **In "True" (it has):** add **Set variable**, **Name** `Target_activity`, **Value** **fx** `string(first(body('Already_from_email')?['value'])?['ID'])`. Nothing else: the flow files into it in B4.
+   - **In "False":** carry on with step 5.
+
+**Read the subject and look for the activity** (all in that "False" branch):
+
+5. Add a **Compose** for each of these, in order, with these exact names.
+   - `Flag_subject`
+
+    ```
+    trim(if(startsWith(toLower(trim(if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'re:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),3), if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'fw:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),3), if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'fwd:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),4), trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))))))),'re:'), substring(trim(if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'re:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),3), if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'fw:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),3), if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'fwd:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),4), trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))))))),3), if(startsWith(toLower(trim(if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'re:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),3), if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'fw:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),3), if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'fwd:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),4), trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))))))),'fw:'), substring(trim(if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'re:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),3), if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'fw:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),3), if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'fwd:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),4), trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))))))),3), if(startsWith(toLower(trim(if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'re:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),3), if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'fw:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),3), if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'fwd:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),4), trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))))))),'fwd:'), substring(trim(if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'re:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),3), if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'fw:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),3), if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'fwd:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),4), trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))))))),4), trim(if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'re:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),3), if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'fw:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),3), if(startsWith(toLower(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))),'fwd:'), substring(trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],'')))))),4), trim(if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'re:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fw:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),3), if(startsWith(toLower(trim(coalesce(triggerOutputs()?['body/subject'],''))),'fwd:'), substring(trim(coalesce(triggerOutputs()?['body/subject'],'')),4), trim(coalesce(triggerOutputs()?['body/subject'],''))))))))))))))
+    ```
+
+    *What it does:* The subject without RE:, FW: or Fwd: at the start (up to three of them).
+
+   - `Flag_rest`
+
+    ```
+    if(contains(outputs('Flag_subject'),'GDR -'), trim(last(split(outputs('Flag_subject'),'GDR -'))), outputs('Flag_subject'))
+    ```
+
+    *What it does:* Everything after "GDR -", or the whole subject if it has no "GDR -".
+
+   - `Flag_venue_part`
+
+    ```
+    if(contains(outputs('Flag_rest'),' - '), trim(first(split(outputs('Flag_rest'),' - '))), '')
+    ```
+
+    *What it does:* The part before the first " - ", which may be the venue.
+
+   - `Flag_venue`
+
+    ```
+    if(empty(outputs('Flag_venue_part')), '', if(empty(outputs('VenueMap')?[toUpper(outputs('Flag_venue_part'))]), if(empty(outputs('FolderVenueCodes')?[outputs('Flag_venue_part')]), '', outputs('Flag_venue_part')), outputs('VenueMap')?[toUpper(outputs('Flag_venue_part'))]))
+    ```
+
+    *What it does:* The venue, if that part is a venue code (WBC, LB…) or a full venue name. Otherwise blank.
+
+   - `Flag_title`
+
+    ```
+    if(empty(outputs('Flag_venue')), outputs('Flag_rest'), trim(substring(outputs('Flag_rest'), add(indexOf(outputs('Flag_rest'),' - '), 3))))
+    ```
+
+    *What it does:* The title: the subject without RE:/FW:, "GDR -" and the venue.
+
+   - `Flag_date`
+
+    ```
+    formatDateTime(convertTimeZone(triggerOutputs()?['body/receivedDateTime'],'UTC','W. Australia Standard Time'),'yyyy-MM-dd')
+    ```
+
+    *What it does:* The day the email arrived, in Perth time.
+
+   - `Flag_filter`
+
+    ```
+    concat(if(empty(outputs('Flag_venue')), '', concat('Venue eq ''', replace(outputs('Flag_venue'),'''',''''''), ''' and ')), 'WorkflowStage ne ''Done''')
+    ```
+
+    *What it does:* Open activities at that venue. If no venue was found, open activities at every venue (a match is then only ever a suggestion).
+
+6. Add **Get items** on `Marketing & Activations 2026`, renamed `Flag_open_activities`. **Filter Query:** **fx** `outputs('Flag_filter')`. **Top Count:** `500`.
+7. Add a **Compose** named `Flag_title_clean`.
+
+    ```
+    replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(toLower(replace(outputs('Flag_title'),'"',' ')),',',' '),'.',' '),'&',' '),'-',' '),'–',' '),'!',' '),'?',' '),':',' '),'/',' '),decodeUriComponent('%28'),' '),decodeUriComponent('%29'),' ')
+    ```
+
+    *What it does:* The title in lower case with punctuation turned into spaces.
+
+8. Add **Filter array**, renamed `Flag_keywords`.
+
+    - **From:** **fx** `split(outputs('Flag_title_clean'),' ')`
+    - **Edit in advanced mode**, then paste:
+
+    ```
+    @and(greaterOrEquals(length(item()), int(outputs('Settings_MinWordLength'))), not(contains(outputs('Settings_StopWords'), item())))
+    ```
+
+    *What it does:* The meaningful words of the title, using the same OS Settings rules as Flow A.
+
+9. Add **Filter array**, renamed `Flag_matches`.
+
+    - **From:** **fx** `body('Flag_open_activities')?['value']`
+    - **Edit in advanced mode**, then paste:
+
+    ```
+    @and(not(contains(createArray('Archive','Archived','Cancelled'), coalesce(item()?['Status']?['Value'], ''))), greater(length(intersection(body('Flag_keywords'), split(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(toLower(coalesce(item()?['Title'],'')),',',' '),'.',' '),'&',' '),'-',' '),'–',' '),'!',' '),'?',' '),':',' '),'/',' '),decodeUriComponent('%28'),' '),decodeUriComponent('%29'),' '),' '))), 0), if(empty(item()?['Start']), true, greaterOrEquals(ticks(addDays(if(empty(item()?['BookletKey']), coalesce(item()?['End'], item()?['Start']), addDays(startOfMonth(addToTime(coalesce(item()?['End'], item()?['Start']), 1, 'Month')), -1)), int(outputs('Settings_DateWindowDays')))), ticks(outputs('Flag_date')))))
+    ```
+
+    *What it does:* Open activities sharing at least one key word with the title that hadn't finished more than the date window before the email arrived. Booklet activities count up to the end of their month.
+
+10. Add **Filter array**, renamed `Flag_strong`.
+
+    - **From:** **fx** `body('Flag_matches')`
+    - **Edit in advanced mode**, then paste:
+
+    ```
+    @greaterOrEquals(length(intersection(body('Flag_keywords'), split(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(toLower(coalesce(item()?['Title'],'')),',',' '),'.',' '),'&',' '),'-',' '),'–',' '),'!',' '),'?',' '),':',' '),'/',' '),decodeUriComponent('%28'),' '),decodeUriComponent('%29'),' '),' '))), min(2, length(body('Flag_keywords'))))
+    ```
+
+    *What it does:* Of those, the ones sharing at least two key words (or every key word, if the title has only one).
+
+11. Add a **Compose** for each of these.
+   - `Flag_strength`
+
+    ```
+    if(and(not(empty(outputs('Flag_venue'))), or(equals(length(body('Flag_matches')), 1), equals(length(body('Flag_strong')), 1))), 'strong', if(empty(body('Flag_matches')), 'none', 'weak'))
+    ```
+
+    *What it does:* strong: the venue is known and exactly one activity matches (or exactly one shares two key words), so file it. weak: something similar but not certain, so ask you. none: nothing, so create an activity.
+
+   - `Flag_match_ID`
+
+    ```
+    if(empty(body('Flag_matches')), '', string(first(if(empty(body('Flag_strong')), body('Flag_matches'), body('Flag_strong')))?['ID']))
+    ```
+
+    *What it does:* The activity to file into or suggest.
+
+   - `Flag_match_title`
+
+    ```
+    if(empty(body('Flag_matches')), '', first(if(empty(body('Flag_strong')), body('Flag_matches'), body('Flag_strong')))?['Title'])
+    ```
+
+    *What it does:* Its title, for the email to you.
+
+   - `Flag_slug`
+
+    ```
+    if(empty(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Flag_title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''))), 'Unmatched', trim(substring(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Flag_title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|','')), 0, min(60, length(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Flag_title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|','')))))))
+    ```
+
+    *What it does:* A safe folder name from the subject, at most 60 characters, for GDR Inbox.
+
+
+**Act on what it found.**
+
+12. Add a **Switch** (Control). **On:** **fx** `outputs('Flag_strength')`.
+    - **Case 1, Equals `strong`:** add **Set variable**, **Name** `Target_activity`, **Value** **fx** `outputs('Flag_match_ID')`. The flow then files into it in B4.
+    - **Case 2, Equals `weak`** (select **+ Add a case**):
+      1. Add **Apply to each** over **fx** `body('Real_attachments')`, renamed `Save_possible`. Inside it, add **Create file**:
+         - **Folder Path:** **fx** `concat('/Shared Documents/00. Marketing OS Files/GDR Inbox/', outputs('Flag_slug'))`
+         - **File Name:** **fx** `concat(formatDateTime(convertTimeZone(triggerOutputs()?['body/receivedDateTime'],'UTC','W. Australia Standard Time'),'yyyy-MM-dd HHmm'), ' – ', items('Save_possible')?['name'])`
+         - **File Content:** **fx** `base64ToBinary(items('Save_possible')?['contentBytes'])`
+      2. Add **Send an email (V2)** to yourself.
+         - **Subject:** **fx** `concat('Possible match: A-', outputs('Flag_match_ID'), ' ', outputs('Flag_match_title'), '. Link it?')`
+         - **Body:** **fx** `concat('A flagged email looks like it belongs to A-', outputs('Flag_match_ID'), ' ', outputs('Flag_match_title'), ': ', outputs('Hub_URL'), '?activity=', outputs('Flag_match_ID'), decodeUriComponent('%0A%0A'), 'The files are in GDR Inbox/', outputs('Flag_slug'), '. If it is right, forward the email to yourself with [A-', outputs('Flag_match_ID'), '] in the subject and flag the forward.')`
+      3. Add **Terminate**, **Succeeded**. The flag stays on.
+    - **Default (no match):** create the activity.
+      1. Add **Create item** on `Marketing & Activations 2026`, renamed `Flag_activity`:
+         - **Title:** **fx** `outputs('Flag_title')`
+         - **Venue Value:** **fx** `outputs('Flag_venue')`. Choose **Enter custom value** first if it's a dropdown.
+         - **Start / End:** **fx** `outputs('Flag_date')`
+         - **ActivityType Value:** `Campaign`
+         - **WorkflowStage Value:** `Intake`
+         - **Status Value:** `Active`
+         - **ActivityGroup Value:** `Venue, Brand & Collateral`
+         - **ActivitySubtype:** `Brand Assets`
+         - **Description:** **fx** `outputs('Flag_description')`, which you add as a Compose just before this step:
+
+    ```
+    concat('From flagged email from ', coalesce(triggerOutputs()?['body/from'], 'unknown sender'), ' on ', outputs('Flag_date'), decodeUriComponent('%0A'), 'Subject: ', coalesce(triggerOutputs()?['body/subject'], ''), decodeUriComponent('%0A'), if(empty(outputs('Flag_venue')), concat('⚠ No venue found in the subject, set the venue.', decodeUriComponent('%0A')), ''), 'Dates are set to the email date. Set the real dates.', decodeUriComponent('%0A'), 'Tag: From flagged email')
+    ```
+
+    *What it does:* The new activity's description.
+
+         - **SourceEmailId:** **fx** `outputs('Email_ID')`
+      2. Add **Set variable**, **Name** `Target_activity`, **Value** **fx** `string(body('Flag_activity')?['ID'])`.
+      3. Add **Send an email (V2)** to yourself.
+         - **Subject:** **fx** `concat('New activity A-', body('Flag_activity')?['ID'], ' created from a flagged email. Review in Submissions')`
+         - **Body:** **fx** `concat(outputs('Flag_title'), ': ', outputs('Hub_URL'), '?activity=', body('Flag_activity')?['ID'], decodeUriComponent('%0A%0A'), 'Check the venue and dates, then approve or deny it in Submissions.')`
+      4. **Give it its Job Folder,** with the same naming as Flow A. Add a **Compose** for each of these.
+         - `Flag_Folder_title`
+
+    ```
+    trim(if(endsWith(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Flag_title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' ')),'...'), substring(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Flag_title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' ')), 0, sub(length(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Flag_title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' '))), 3)), if(endsWith(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Flag_title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' ')),'..'), substring(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Flag_title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' ')), 0, sub(length(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Flag_title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' '))), 2)), if(endsWith(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Flag_title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' ')),'.'), substring(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Flag_title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' ')), 0, sub(length(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Flag_title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' '))), 1)), trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Flag_title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' '))))))
+    ```
+
+    *What it does:* The title made safe for a folder name: no " * : < > ? / \ | characters, no double spaces, no dots at the end.
+
+         - `Flag_Folder_name`
+
+    ```
+    concat(coalesce(outputs('FolderVenueCodes')?[outputs('Flag_venue')], 'MISC'), '_', toUpper(formatDateTime(outputs('Flag_date'),'MMM')), formatDateTime(outputs('Flag_date'),'yy'), '_', toUpper(replace(outputs('Flag_Folder_title'),' ','_')))
+    ```
+
+    *What it does:* The Job Folder name, exactly as the OS names it: venue code, month and year, then the title in capitals with underscores, e.g. WBC_DEC26_OYSTER_SUNDAYS_&_BUBBLES.
+
+         - `Flag_Job_folder_link`
+
+    ```
+    concat('https://marlingroupaus.sharepoint.com/sites/MarlinHospitalityMarketing/Shared%20Documents/00.%20Marketing%20OS%20Files/00.%20Marketing%20Activities/', uriComponent(outputs('Flag_Folder_name')))
+    ```
+
+    *What it does:* The link to that folder, saved as the activity's Job Folder.
+
+      5. Add **Create new folder** (SharePoint), renamed `Flag_create_folder`: **List or Library** `Documents`, **Folder Path** **fx** `concat('00. Marketing OS Files/00. Marketing Activities/', outputs('Flag_Folder_name'))`.
+      6. Add **Update item** on Activities: **Id** **fx** `body('Flag_activity')?['ID']`, **Title** **fx** `outputs('Flag_title')`, **JobFolderURL** **fx** `outputs('Flag_Job_folder_link')`. If JobFolderURL isn't offered (Hyperlink column), use `ValidateUpdateListItem` as in Flow A.
+      7. **If the folder can't be made, carry on.** Add **Create item** on `Activity Comments`: **Title** **fx** `outputs('Flag_title')`, **Comment** `Job Folder could not be created automatically. The approval flow will create it.`, **CampaignId** **fx** `body('Flag_activity')?['ID']`. Select **… → Configure run after**, tick **has failed** (untick **is successful**) for `Flag_create_folder`, and select **Done**.
+
+After the Switch, the flow carries on to B4, which saves the artwork into that activity's Job Folder: a **GDR <number>** subfolder if there's a GDR, otherwise **Artwork <date>**. It sets **Artwork File** if the activity has none.
+
+
 ### B4. Linked: save into the activity's Job Folder
 
-17. **After that Condition,** add **Get item** on `Marketing & Activations 2026` with **Id** **fx** `outputs('ActivityID')`.
+**(new)** Every step in B4 uses `variables('Target_activity')` where it used to use `outputs('ActivityID')`. If you built Flow B before, change those (the Get item **Id**, both Update item **Id**s, the HTTP request **Uri** and the note's **CampaignId**).
+
+17. **After that Condition,** add **Get item** on `Marketing & Activations 2026` with **Id** **fx** `variables('Target_activity')`.
 18. Add a **Compose** named `Folder_URL`. With **fx**, paste:
 
     ```
@@ -634,10 +879,10 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
 20. Add a **Compose** named `Save_to`.
 
     ```
-    if(startsWith(outputs('Folder_path'),'/Shared Documents'), concat(outputs('Folder_path'), '/GDR ', outputs('GDR_label')), concat('/Shared Documents/00. Marketing OS Files/GDR Inbox/', outputs('GDR_label')))
+    if(startsWith(outputs('Folder_path'),'/Shared Documents'), concat(outputs('Folder_path'), '/', if(equals(outputs('GDR_label'),'Unmatched'), concat('Artwork ', formatDateTime(convertTimeZone(triggerOutputs()?['body/receivedDateTime'],'UTC','W. Australia Standard Time'),'yyyy-MM-dd')), concat('GDR ', outputs('GDR_label')))), concat('/Shared Documents/00. Marketing OS Files/GDR Inbox/', outputs('GDR_label')))
     ```
 
-    *What it does:* The "GDR <number>" subfolder inside the activity's Job Folder, or GDR Inbox/<number> if the activity has no Job Folder yet.
+    *What it does:* Inside the activity's Job Folder: a "GDR <number>" subfolder if there's a GDR, otherwise "Artwork <date>". If the activity has no Job Folder yet, GDR Inbox/<number> instead.
 
 21. Add **Apply to each** over **fx** `body('Real_attachments')`, renamed `Save_attachments`. Inside it, add **Create file**:
     - **Folder Path:** **fx** `outputs('Save_to')`
@@ -657,13 +902,13 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
     - **Title:** **fx** `outputs('GDR_row')?['Title']`
     - **Status Value:** `Artwork received`
 23. **Mark the activity.** Add a **Condition**: **fx** `and(not(empty(outputs('Folder_URL'))), empty(body('Get_item')?['LinkedArtworkFolderURL']))` **is equal to** **fx** `true`. In "True", add **Update item** on Activities:
-    - **Id:** **fx** `outputs('ActivityID')`
+    - **Id:** **fx** `variables('Target_activity')`
     - **Title:** **fx** `body('Get_item')?['Title']`
     - **LinkedArtworkFolderURL:** **fx** `outputs('Folder_URL')`
 
     If that field isn't offered (it's a Hyperlink column), use **Send an HTTP request to SharePoint** instead:
     - **Method:** `POST`
-    - **Uri:** `_api/web/lists/getbytitle('Marketing & Activations 2026')/items(` + **fx** `outputs('ActivityID')` + `)/ValidateUpdateListItem`
+    - **Uri:** `_api/web/lists/getbytitle('Marketing & Activations 2026')/items(` + **fx** `variables('Target_activity')` + `)/ValidateUpdateListItem`
     - **Body:** `{"formValues":[{"FieldName":"LinkedArtworkFolderURL","FieldValue":"` + **fx** `outputs('Folder_URL')` + `, Artwork"}]}`
     **Then set the card picture,** only if the activity has none. Pictures on calendar cards come from the activity's featured image or its **Artwork File**.
     1. Add **Filter array**, rename it `Image_attachments`.
@@ -686,13 +931,13 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
 
     *What it does:* The SharePoint link to the newest picture just saved (same date-and-time name as in step 21).
 
-       - Add **Update item** on Activities: **Id** **fx** `outputs('ActivityID')`, **Title** **fx** `body('Get_item')?['Title']`, **Artwork File** **fx** `outputs('Artwork_link')`. If **Artwork File** isn't offered (it's a Hyperlink column), use **Send an HTTP request to SharePoint** with the same `ValidateUpdateListItem` body as above, but `"FieldName":"Artwork_x0020_File"` and `"FieldValue":"` + **fx** `outputs('Artwork_link')` + `, Artwork"`.
+       - Add **Update item** on Activities: **Id** **fx** `variables('Target_activity')`, **Title** **fx** `body('Get_item')?['Title']`, **Artwork File** **fx** `outputs('Artwork_link')`. If **Artwork File** isn't offered (it's a Hyperlink column), use **Send an HTTP request to SharePoint** with the same `ValidateUpdateListItem` body as above, but `"FieldName":"Artwork_x0020_File"` and `"FieldValue":"` + **fx** `outputs('Artwork_link')` + `, Artwork"`.
 
     It never replaces a featured image or Artwork File that's already set. Even without this step, the OS shows the newest picture (or PDF) it finds in the activity's **GDR …** subfolders or Linked Artwork Folder as the card picture. This step just makes that picture permanent.
 24. **Post a note.** Add **Create item** on `Activity Comments`:
     - **Title:** **fx** `substring(concat(body('Get_item')?['Title'], '                                                  '), 0, 50)`
-    - **Comment:** **fx** `concat('Artwork from Luca for GDR ', outputs('GDR_label'), ', saved to ', outputs('Save_to'))`
-    - **CampaignId:** **fx** `outputs('ActivityID')`
+    - **Comment:** **fx** `concat('Artwork from ', coalesce(triggerOutputs()?['body/from'], 'email'), ' (GDR ', outputs('GDR_label'), '), saved to ', outputs('Save_to'))`
+    - **CampaignId:** **fx** `variables('Target_activity')`
     - **Recipient:** `Kim`
 25. Select **Save**.
 
@@ -700,37 +945,57 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
 
 ## Flow B2: "Flag to file" (file any email by flagging it)
 
-Use this to file artwork that needs checking first, an email that went to GDR Inbox/Unmatched, or one from someone other than Luca. **You flag the email in Outlook, and the flow files it**, using exactly the same matching and saving steps as Flow B.
+Use this for artwork that needs checking first, an email that went to GDR Inbox, or one from someone other than Luca. **You flag the email in Outlook, and the flow checks whether the work already exists in the OS, then acts either way:**
+
+| What it finds | What it does | The flag |
+|---|---|---|
+| A GDR number, `GDR #…` or `[A-####]` that leads to an activity | Files it into that activity's Job Folder, exactly as Flow B does | Ticked |
+| **One clear match:** an open activity at the venue in the subject sharing key words with the title | Files it into that activity's Job Folder | Ticked |
+| **Something similar, but not certain** | Saves it to **GDR Inbox/<subject>** and emails you "Possible match: A-#### <title>. Link it?" with the OS link | **Stays on** |
+| **Nothing** | **Creates an activity at Submissions**, with its Job Folder, files the artwork there, and emails you "New activity A-#### created from a flagged email" | Ticked |
+
+- **It reads the subject the way Jotform writes it:** `GDR - <venue> - <title>`. `RE:`, `FW:` and `Fwd:` are ignored, and the venue can be the code (`WBC`) or the full name. If there's no venue in the subject, it still looks across every venue, but then only ever **suggests** a match.
+- **The matching uses the same OS Settings rules as Flow A** (stop words, minimum word length, date window), and booklet activities are included up to the end of their month.
+- **One clear match** means the venue is known and exactly one open activity shares a key word with the title, or exactly one shares two key words.
+- **It never creates a duplicate.** The new activity stores the email's ID in **SourceEmailId**. Flag the same email again, and the flow finds that activity and files into it instead.
 
 ### Choose your mode
 
-- **Fully automatic:** keep **Flow B** on, so Luca's artwork files itself, and use **B2** for the odd email Flow B couldn't match, or one from someone else.
+- **Fully automatic:** keep **Flow B** on, so Luca's artwork files itself, and use **B2** for anything else.
 - **Check first:** turn **Flow B off** (on its page, select **Turn off**) and use **B2 only**. Nothing is filed until you've looked at the email and flagged it.
+
+### Before you build it
+
+Add the **Source Email Id** column to **Marketing & Activations 2026**: OS → **Admin & Schema** → **Proposed SharePoint columns** → **Add missing**, and check that **Source Email Id** is in the list it shows. Activities created this way show a **From flagged email** tag in the OS.
 
 ### Build it
 
-1. **+ Create → Automated cloud flow.** Name it `Flag to file → Job Folder`, with the trigger **When an email is flagged (V4)** (Office 365 Outlook). Select **Create**.
-2. Trigger settings (**Show all**):
+B2 is a copy of Flow B with a different trigger and one setting changed, so the two always stay the same.
+
+1. **Open Flow B** and select **… → Save as**. Name the copy `Flag to file → Job Folder` and select **Save**. Open the copy from **My flows** (it starts turned off).
+2. **Swap the trigger.** Select the trigger, **… → Delete**, then add **When an email is flagged (V4)** (Office 365 Outlook). Trigger settings (**Show all**):
    - **Folder:** `Inbox`. To catch flags anywhere, add one copy of this flow per folder you use, or move the email to Inbox before flagging.
    - **Include Attachments:** `Yes`
    - **Only with Attachments:** `Yes`
-3. **Copy the `Artwork_core` Scope from Flow B and paste it here**, under the trigger (see "How to do the things you'll repeat").
-   - It works for any sender, because it doesn't check who sent the email.
-   - If it can't match the email to a linked GDR or activity, it saves the files to GDR Inbox, emails you the reason, and stops. **The flag stays on**, so you can see it still needs doing.
+3. **Change the mode.** Open the `Mode` Compose (near the top) and change `hold` to `match`. That's what switches on the checks in step B3a.
 4. **After the Scope**, add **Flag email (V2)** (Office 365 Outlook):
    - **Message Id:** the trigger's **Message Id**
    - **Flag Status:** `complete`
 
-   The flag turns into a tick, so you can see it's been filed.
+   The flag turns into a tick, so you can see it's been filed. When the flow stops early (a possible match), this step doesn't run, so **the flag stays on**.
 5. Add **Mark as read or unread (V3)**: **Message Id** from the trigger, **Mark as** `Read`.
 6. **Optional:** add **Move email (V2)** to an Outlook folder named `GDR – Filed`, which you create first. If your Outlook actions include **Assign a category**, you can add a category such as `Filed to OS` instead.
-7. Select **Save**.
+7. Select **Save**, then **Turn on**.
+
+**When you get a "Possible match" email:**
+- **It's right:** forward the original email to yourself, add `[A-####]` (the number from the email) to the subject, and flag the forward. It's filed straight into that activity. Then clear the flag on the original.
+- **It's a different piece of work:** create the activity in the OS and do the same with its A-number.
 
 **Forwarding instead of flagging** works, but it's less reliable:
-- **The sender becomes you,** which doesn't matter here, because the core steps ignore the sender.
+- **The sender becomes you,** so a new activity's description names you rather than the original sender.
 - **Forwarding can mangle the quoted email,** so the Jotform link may not survive.
 
-The matching still copes. It ignores `FW:` / `RE:` (it reads only what comes after `GDR -` in the subject) and also looks for `GDR #…` and `[A-…]`. If you do forward, keep the original subject.
+If you do forward, keep the original subject.
 
 ### Alternative: drag into a folder
 
@@ -739,7 +1004,7 @@ If you'd rather drag than flag:
 2. Make a copy of Flow B2 (on its page, **… → Save as**). Replace its trigger with **When a new email arrives (V3)** with **Folder** `GDR – File artwork`, **Include Attachments** `Yes` and **Only with Attachments** `Yes`.
 3. Replace step 4 (Flag email) with **Move email (V2)** to `GDR – Filed`.
 
-Any email you drag into **GDR – File artwork** is then filed and moved to **GDR – Filed**. If it can't be matched, it stays in **GDR – File artwork**, and you get an email saying why.
+Any email you drag into **GDR – File artwork** is then filed and moved to **GDR – Filed**. A possible match stays in **GDR – File artwork**, and you get the email asking you to check.
 
 ---
 
@@ -851,6 +1116,10 @@ Run this whenever you want to pull in GDR emails that arrived before Flow A exis
    - **The activity:** shows **Artwork received**, with a note.
 6. **Luca's artwork, not linked yet:** a reply for a **Suggested** GDR goes to **GDR Inbox/<number>**, and you get the "waiting" email.
 7. **Flag to file:** take an email in **GDR Inbox/Unmatched**, or forward Luca's artwork to yourself keeping the subject, and **flag** it in Outlook.
+   - **One clear match:** flag an email with the subject `GDR - WBC - Oyster Sundays & Bubbles` while the "Oyster Sundays" activity from test 3 exists. Its files land in that activity's Job Folder, in **Artwork <date>**, and the flag turns into a tick.
+   - **Possible match:** with two Christmas activities at Whitfords, flag `GDR - WBC - Christmas`. The files go to **GDR Inbox/Christmas**, you get "Possible match: A-#### … Link it?", and the flag stays on.
+   - **Nothing matches:** flag `GDR - HD - Sunset Sessions Test`. A new activity appears in **Submissions** with the **From flagged email** tag, its Job Folder `HD_<MMMYY>_SUNSET_SESSIONS_TEST` holds the files, and you get "New activity A-#### created from a flagged email".
+   - **No duplicate:** unflag that same email and flag it again. No second activity appears, and the files are added to the first one.
    - **Matched:** within a minute or two the files appear in the activity's **Job Folder → GDR <number>**, the flag turns to complete, and the email is marked read.
    - **Not matched:** flag an email with an unrelated subject and attachment. The flag stays, and you get an email saying why.
 8. **Card picture:** after test 5 (Luca's artwork, linked), the activity's card on the Calendar shows his newest picture within a few seconds of reloading. If the activity had no picture before, its **Artwork File** is now set. A PDF-only reply shows the PDF's first page instead.
@@ -933,6 +1202,9 @@ Other cases tested:
 | Flagging 50+ emails at once is slow or some fail | Power Automate rate limits | Flag about 20 at a time, a few minutes apart, and re-flag any that stay flagged |
 | A new GDR activity has no Job Folder | **Create new folder** failed: there's a note on the activity | Approve it (the approval flow makes the folder), or use **Create folder** on the activity page |
 | Two folders for one activity | The approval flow doesn't yet skip activities that already have a folder | Add the one Condition described after Flow A step 41, then delete the empty duplicate |
+| Flag to file made an activity for something that already existed | The subject had no venue, or a different title from the activity | Merge the new activity into the right one (**⇢ Merge into…**). Next time, put the venue code and the activity's title in the subject, or `[A-####]` |
+| Flag to file keeps saying "Possible match" for the same email | Matches that aren't certain are never filed automatically | Forward it to yourself with `[A-####]` in the subject and flag the forward |
+| Flag to file: "The expression is invalid" on `Flag_venue` or `Mode` | The settings steps, `Hub_URL`, `Mode` or `Target_activity` are missing at the top of the flow | Add them, as in step 2 of Flow B |
 | His signature logo got saved | It came as a normal attachment over 20KB | Raise `20000` in step 15 (e.g. `60000`) |
 | Create file fails with "already exists" | Two emails with the same file name arrived in the same minute | Rare. Resubmit that run a minute later. |
 | Catch-up emails you that a week had 25 emails | Outlook returns at most 25 per request | Re-run from that week's date, and in step 6.4 change `7` to `3` days |

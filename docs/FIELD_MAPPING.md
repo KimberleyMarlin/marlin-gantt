@@ -20,6 +20,7 @@ This audit covers the Activity submission form in `index.html`, the `Marketing &
 | Initial workflow | `WorkflowStage` | `stage` | Always `Intake` on create |
 | Initial status | `Status` | `status` | Always `Active` on create |
 | Jotform submission ID | `JotformSubmissionId` (text) | `jotformId` | Written by the Jotform → SharePoint integration for Graphic Design Requests; shown as "GDR #…" (docs/GDR_AUTOMATION.md) |
+| Source email (flagged) | `SourceEmailId` (text) | `sourceEmailId` | Written by the Flag to file flow (Flow B2) when it creates an activity from a flagged email: the email's internetMessageId. Re-flagging the same email finds this activity instead of creating another. Shows a "From flagged email" tag (docs/GDR_AUTOMATION.md) |
 
 ## Conditional mapping
 
