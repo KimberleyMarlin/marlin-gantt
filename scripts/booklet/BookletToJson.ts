@@ -15,6 +15,8 @@
 // It returns ready-made lists, so the flow only loops and writes:
 //   toCreate      booklet rows with no matching activity → Create item in Activities (stage Intake);
 //                 a row's gdrId, when set, is a GDR to point at the new activity (Suggested, never linked)
+//                 and jobFolderName/jobFolderUrl: its Job Folder in "00. Marketing OS Files/00. Marketing Activities",
+//                 named like the OS's Create folder button (VENUECODE_MMMYY_TITLE)
 //   toStamp       existing activities the booklet matched that have no Booklet Key yet → stamp it
 //   gdrSuggestions unlinked GDRs that look like an activity the booklet matched → Suggested Activity
 //   logToCreate   new differences / FYIs / booklet notes   → Create item in Booklet Check
@@ -46,6 +48,7 @@ interface CreateItem {
   memberPriceNumber: string; regularPriceNumber: string; artworkProvided: string;
   activityType: string; activityGroup: string; activitySubtype: string; sourceNote: string; descriptionWithSource: string;
   gdrId: string; gdrNumber: string;
+  jobFolderName: string; jobFolderUrl: string; folderDiffKey: string; folderNote: string;
 }
 interface Gdr { id: string; gdrNumber: string; title: string; venue: string; status: string; activityId: string; suggestedId: string; dates: string[]; }
 interface Stamp { activityId: string; activityTitle: string; bookletKey: string; }
@@ -179,7 +182,8 @@ function main(workbook: ExcelScript.Workbook, venue: string, osActivitiesJson: s
     // A possible match Kim already decided on stays decided while it's unchanged.
     if (have.bookletValue !== w.bookletValue || have.osValue !== w.osValue) logToUpdate.push({ ...w, id: have.id, status: "Open" });
   });
-  log.forEach(l => { if (l.status === "Open" && !wantedKeys[l.diffKey]) logToResolve.push({ ...l, status: "Resolved" }); });
+  // Job folder notes are written by the flow itself, not by this script, so only Kim resolves them.
+  log.forEach(l => { if (l.status === "Open" && l.kind !== "Job folder" && !wantedKeys[l.diffKey]) logToResolve.push({ ...l, status: "Resolved" }); });
 
   const reopened = logToUpdate.length;
   const sendEmail = toCreate.length + logToCreate.length + reopened + gdrSuggestions.length + toCreate.filter(c => c.gdrId).length > 0;
@@ -401,6 +405,22 @@ function activityShape(r: BookletRow): { type: string; group: string; subtype: s
   if (/happy hour/.test(t)) return { type: "Promotion / Offer", group: "Promotions & Offers", subtype: "Happy Hour" };
   return { type: "Promotion / Offer", group: "Promotions & Offers", subtype: "Member Exclusive" };
 }
+// Job Folder name, the same as the OS's Create folder button (index.html suggestedJobFolderName):
+// <VENUECODE>_<MMM><YY>_<TITLE> in capitals, spaces as "_", without " * : < > ? / \ |. SEP, not SEPT.
+const FOLDER_CODES: { [venue: string]: string } = {
+  "The Left Bank": "LB", "The Ravenswood": "RAV", "Whitfords Brewing Co": "WBC", "Hotel Darwin": "HD", "Mustang Bar": "MB",
+  "Beerland Brewing": "BL", "Loaded Rewards": "Loaded Rewards", "All Venues": "All Venues"
+};
+const MONTHS_UPPER = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+function sanitizeFolderName(str: string): string { return String(str || "").replace(/["*:<>?/\\|]/g, "").replace(/\s+/g, " ").trim().replace(/[.\s]+$/, ""); }
+function jobFolderName(venue: string, start: string, title: string): string {
+  const code = FOLDER_CODES[venue] || "MISC";
+  const m = /^(\d{4})-(\d{2})/.exec(start || "");
+  const monthYear = m ? MONTHS_UPPER[Number(m[2]) - 1] + m[1].slice(2) : "";
+  const titlePart = sanitizeFolderName(title).toUpperCase().replace(/\s+/g, "_");
+  return [code, monthYear, titlePart].filter(x => x !== "").join("_");
+}
+const JOB_FOLDER_BASE = "https://marlingroupaus.sharepoint.com/sites/MarlinHospitalityMarketing/Shared%20Documents/00.%20Marketing%20OS%20Files/00.%20Marketing%20Activities/";
 function createItem(r: BookletRow, code: string): CreateItem {
   const shape = activityShape(r);
   const mp = priceNums(r.memberPrice), rp = priceNums(r.regularPrice);
@@ -412,6 +432,10 @@ function createItem(r: BookletRow, code: string): CreateItem {
     memberPriceNumber: mp.length === 1 ? String(mp[0]) : "", regularPriceNumber: rp.length === 1 ? String(rp[0]) : "",
     artworkProvided: r.artworkProvided, activityType: shape.type, activityGroup: shape.group, activitySubtype: shape.subtype,
     gdrId: "", gdrNumber: "",
+    jobFolderName: jobFolderName(r.venue, r.monthStart, r.title),
+    jobFolderUrl: JOB_FOLDER_BASE + encodeURIComponent(jobFolderName(r.venue, r.monthStart, r.title)),
+    folderDiffKey: `${code}|folder|${slug(r.title)}|${r.month}`.slice(0, 250),
+    folderNote: `The flow couldn't create the Job Folder "${jobFolderName(r.venue, r.monthStart, r.title)}". A folder with that name may already exist. Open the activity and use Link folder or Create folder.`,
     sourceNote, descriptionWithSource: [r.description, (mp.length > 1 || rp.length > 1) ? `Prices in the booklet: member ${r.memberPrice || "—"}, regular ${r.regularPrice || "—"}` : "", sourceNote].filter(Boolean).join("\n\n")
   };
 }

@@ -170,7 +170,15 @@ You build the flow once for WBC, test it, then copy it for the other three venue
 
 11. **+ New step → Apply to each**. Rename it to `Create activities`.
     - **Select an output** (*expression*): `outputs('Run_BookletToJson')?['body/result/toCreate']`
-    - Inside it, **Add an action → SharePoint → Create item**. Rename it to `Create activity`.
+    - Inside it, first make the activity's **Job Folder**: **Add an action → SharePoint → Create new folder**. Rename it to `Create job folder`.
+      - **Site Address:** the Marketing site · **List or Library:** **Documents**
+      - **Folder Path** (type it; the `@{…}` part becomes a token):
+        ```
+        00. Marketing OS Files/00. Marketing Activities/@{items('Create_activities')?['jobFolderName']}
+        ```
+      The name follows the agreed rule, the same as the OS's **Create folder** button: `<VENUE CODE>_<MMM><YY>_<TITLE>`, for example `WBC_DEC26_OYSTER_SUNDAYS_&_BUBBLES`. Venue codes are LB, RAV, WBC, HD, MB and BL; "Loaded Rewards" and "All Venues" stay as they are; anything else is MISC. Months are three letters (SEP, not SEPT).
+    - Under it, **Add an action → SharePoint → Create item**. Rename it to `Create activity`.
+      - **Before filling it in:** on **Create activity**, click **… → Configure run after**, tick **is successful** *and* **has failed**, then **Done**. The activity is still created if the folder can't be.
       - **Site Address:** Marketing site. **List Name:** **Activities**. Then fill in these fields. All are *expressions*. For a choice field (Venue, Activity Type, Group, Subtype, Workflow Stage, Status), open its dropdown, choose **Enter custom value**, then add the expression.
 
       | Field | Expression (or value) |
@@ -191,9 +199,24 @@ You build the flow once for WBC, test it, then copy it for the other three venue
       | Long Description | `items('Create_activities')?['description']` |
       | App Description (App Long Description) | `items('Create_activities')?['appDescription']` |
       | Booklet Key | `items('Create_activities')?['bookletKey']` |
+      | Job Folder URL | `if(equals(actions('Create_job_folder')?['status'],'Succeeded'),coalesce(outputs('Create_job_folder')?['body/{Link}'],items('Create_activities')?['jobFolderUrl']),'')` |
 
       Leave every other field empty. The Description ends with the source line, for example "Source: Venue Activation Booklet (WBC, Dec 2026, row 562). Artwork in the Loaded folder: Yes". When the booklet lists several prices (like "$11.50 / $16.50 / $47"), the price fields stay empty and the Description lists the prices instead.
-    - Still inside **Create activities**, under **Create activity**: **Add an action → Condition**. Rename it to `GDR to suggest`.
+    - Still inside **Create activities**, under **Create activity**: **Add an action → Condition**. Rename it to `Folder failed`.
+      - Left (*expression*): `actions('Create_job_folder')?['status']` · **is equal to** · Right: `Failed`
+      - In **If yes**: **SharePoint → Create item**, Marketing site, list **Booklet Check**. This logs it for you, and the flow carries on:
+
+        | Field | Expression (or value) |
+        |---|---|
+        | Title | `items('Create_activities')?['title']` |
+        | Diff Key | `items('Create_activities')?['folderDiffKey']` |
+        | Kind | `Job folder` (custom value) |
+        | Venue | `items('Create_activities')?['venue']` |
+        | Month | `items('Create_activities')?['month']` |
+        | Booklet Value | `items('Create_activities')?['folderNote']` |
+        | Activity ID | `outputs('Create_activity')?['body/ID']` |
+        | Status | `Open` (custom value) |
+    - Still inside **Create activities**, under **Folder failed**: **Add an action → Condition**. Rename it to `GDR to suggest`.
       - Left (*expression*): `empty(items('Create_activities')?['gdrId'])` · **is equal to** · Right (*expression*): `false`
       - In **If yes**: **SharePoint → Send an HTTP request to SharePoint**. Rename it to `Suggest the new activity on the GDR`:
         - **Site Address:** the Marketing site · **Method:** `POST`
@@ -341,6 +364,8 @@ The schedule is recommended: changes are picked up by the next 7am or 2pm run, y
     - **Already matches** means someone has fixed it since the flow ran, so just mark it resolved.
   - **In OS, not in booklet:** for information only. Mark resolved, or ask the venue to add it to their booklet.
   - **Problems in a booklet:** for example "Sep-26 repeats Sep 2026". Tell the venue, then mark resolved.
+  - **Job folders the flow couldn't create:** usually because a folder with that name already exists. Open the activity, use **Link folder** (or **Create folder**), then mark it resolved.
+- **Job Folders:** every activity the flow creates gets its folder in **00. Marketing OS Files → 00. Marketing Activities**, linked on the activity, named as the **Create folder** button names it. Activities the booklet attaches to (for example from a GDR) keep the folder they already have. **Create it** on a possible match makes the folder too.
 - **Check a booklet now (live, read-only)** reads the booklets on the spot, without waiting for the flow. You can use it for any month.
 - **Nothing in the OS changes until you click.** The flow only creates new activities in Submissions and writes to the Booklet Check list.
 
@@ -357,6 +382,8 @@ The schedule is recommended: changes are picked up by the next 7am or 2pm run, y
 | Create activity fails on a **price** | Make sure you used the `if(empty(…),null,float(…))` expression, not the raw value. |
 | **Same activity created twice** | Check that the **Booklet Key** field is filled in **Create activity**, and that **Get activities** returns that activity. Its End date must be this month or later. |
 | **An email every run about the same items** | The log steps aren't saving. Check **Log new items** ran without errors, and that the **Booklet Check** list has the **Diff Key** column. |
+| **Create job folder** fails | Most often a folder with that name already exists. The activity is still created, and a **Job folder** item appears in Booklet Check. Link the existing folder from the activity. If **Create activity** didn't run, check its **Configure run after** has **has failed** ticked. |
+| An activity got **two Job Folders** | Another flow also made one (for example a folder flow that runs on approval). That flow should skip activities that already have a **Job Folder URL**. Delete the empty duplicate. |
 | **Get settings** fails: list not found | The OS Settings list doesn't exist yet. Create it in **Admin & Schema → OS Settings list**, or delete the step and type `[]` in **settingsJson**. |
 | **Send an HTTP request** fails with "Column 'BookletKey' does not exist" | Add the Booklet Key column: OS → **Admin & Schema → Add missing**. |
 | **Suggest… on the GDR** fails with "SuggestedActivityId does not exist" | The Design Requests list is missing its **Suggested Activity** column. In the OS, go to **Admin & Schema → Design Requests list → Add the missing columns**. |
@@ -391,6 +418,7 @@ The script and the OS's live check use the same rules. `scripts/booklet/test.mjs
   - not marked Loaded Rewards
   - artwork provided but none on the activity (not checked on activities the flow created)
 - **Logged once:** each difference has a Diff Key (`WBC|2026-11|beer-of-the-month-feral-hop-hog|Member price`). The same difference updates its row instead of adding a new one. When the values change it's reopened. When it no longer applies it's resolved automatically.
+- **Job Folder:** made for each activity the flow creates (not for ones it attaches to) as `00. Marketing OS Files/00. Marketing Activities/<VENUECODE>_<MMM><YY>_<TITLE>`, the same name as the OS's Create folder button. If it can't be made, the activity is still created and a **Job folder** item is logged. The script never resolves those items itself.
 - **Email:** only when something was created, newly logged, reopened or a GDR was suggested.
 
 ## 10. The script to copy
@@ -415,6 +443,8 @@ Copy everything in the box below into the Office Scripts editor (section 3). The
 // It returns ready-made lists, so the flow only loops and writes:
 //   toCreate      booklet rows with no matching activity → Create item in Activities (stage Intake);
 //                 a row's gdrId, when set, is a GDR to point at the new activity (Suggested, never linked)
+//                 and jobFolderName/jobFolderUrl: its Job Folder in "00. Marketing OS Files/00. Marketing Activities",
+//                 named like the OS's Create folder button (VENUECODE_MMMYY_TITLE)
 //   toStamp       existing activities the booklet matched that have no Booklet Key yet → stamp it
 //   gdrSuggestions unlinked GDRs that look like an activity the booklet matched → Suggested Activity
 //   logToCreate   new differences / FYIs / booklet notes   → Create item in Booklet Check
@@ -446,6 +476,7 @@ interface CreateItem {
   memberPriceNumber: string; regularPriceNumber: string; artworkProvided: string;
   activityType: string; activityGroup: string; activitySubtype: string; sourceNote: string; descriptionWithSource: string;
   gdrId: string; gdrNumber: string;
+  jobFolderName: string; jobFolderUrl: string; folderDiffKey: string; folderNote: string;
 }
 interface Gdr { id: string; gdrNumber: string; title: string; venue: string; status: string; activityId: string; suggestedId: string; dates: string[]; }
 interface Stamp { activityId: string; activityTitle: string; bookletKey: string; }
@@ -579,7 +610,8 @@ function main(workbook: ExcelScript.Workbook, venue: string, osActivitiesJson: s
     // A possible match Kim already decided on stays decided while it's unchanged.
     if (have.bookletValue !== w.bookletValue || have.osValue !== w.osValue) logToUpdate.push({ ...w, id: have.id, status: "Open" });
   });
-  log.forEach(l => { if (l.status === "Open" && !wantedKeys[l.diffKey]) logToResolve.push({ ...l, status: "Resolved" }); });
+  // Job folder notes are written by the flow itself, not by this script, so only Kim resolves them.
+  log.forEach(l => { if (l.status === "Open" && l.kind !== "Job folder" && !wantedKeys[l.diffKey]) logToResolve.push({ ...l, status: "Resolved" }); });
 
   const reopened = logToUpdate.length;
   const sendEmail = toCreate.length + logToCreate.length + reopened + gdrSuggestions.length + toCreate.filter(c => c.gdrId).length > 0;
@@ -801,6 +833,22 @@ function activityShape(r: BookletRow): { type: string; group: string; subtype: s
   if (/happy hour/.test(t)) return { type: "Promotion / Offer", group: "Promotions & Offers", subtype: "Happy Hour" };
   return { type: "Promotion / Offer", group: "Promotions & Offers", subtype: "Member Exclusive" };
 }
+// Job Folder name, the same as the OS's Create folder button (index.html suggestedJobFolderName):
+// <VENUECODE>_<MMM><YY>_<TITLE> in capitals, spaces as "_", without " * : < > ? / \ |. SEP, not SEPT.
+const FOLDER_CODES: { [venue: string]: string } = {
+  "The Left Bank": "LB", "The Ravenswood": "RAV", "Whitfords Brewing Co": "WBC", "Hotel Darwin": "HD", "Mustang Bar": "MB",
+  "Beerland Brewing": "BL", "Loaded Rewards": "Loaded Rewards", "All Venues": "All Venues"
+};
+const MONTHS_UPPER = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+function sanitizeFolderName(str: string): string { return String(str || "").replace(/["*:<>?/\\|]/g, "").replace(/\s+/g, " ").trim().replace(/[.\s]+$/, ""); }
+function jobFolderName(venue: string, start: string, title: string): string {
+  const code = FOLDER_CODES[venue] || "MISC";
+  const m = /^(\d{4})-(\d{2})/.exec(start || "");
+  const monthYear = m ? MONTHS_UPPER[Number(m[2]) - 1] + m[1].slice(2) : "";
+  const titlePart = sanitizeFolderName(title).toUpperCase().replace(/\s+/g, "_");
+  return [code, monthYear, titlePart].filter(x => x !== "").join("_");
+}
+const JOB_FOLDER_BASE = "https://marlingroupaus.sharepoint.com/sites/MarlinHospitalityMarketing/Shared%20Documents/00.%20Marketing%20OS%20Files/00.%20Marketing%20Activities/";
 function createItem(r: BookletRow, code: string): CreateItem {
   const shape = activityShape(r);
   const mp = priceNums(r.memberPrice), rp = priceNums(r.regularPrice);
@@ -812,6 +860,10 @@ function createItem(r: BookletRow, code: string): CreateItem {
     memberPriceNumber: mp.length === 1 ? String(mp[0]) : "", regularPriceNumber: rp.length === 1 ? String(rp[0]) : "",
     artworkProvided: r.artworkProvided, activityType: shape.type, activityGroup: shape.group, activitySubtype: shape.subtype,
     gdrId: "", gdrNumber: "",
+    jobFolderName: jobFolderName(r.venue, r.monthStart, r.title),
+    jobFolderUrl: JOB_FOLDER_BASE + encodeURIComponent(jobFolderName(r.venue, r.monthStart, r.title)),
+    folderDiffKey: `${code}|folder|${slug(r.title)}|${r.month}`.slice(0, 250),
+    folderNote: `The flow couldn't create the Job Folder "${jobFolderName(r.venue, r.monthStart, r.title)}". A folder with that name may already exist. Open the activity and use Link folder or Create folder.`,
     sourceNote, descriptionWithSource: [r.description, (mp.length > 1 || rp.length > 1) ? `Prices in the booklet: member ${r.memberPrice || "—"}, regular ${r.regularPrice || "—"}` : "", sourceNote].filter(Boolean).join("\n\n")
   };
 }

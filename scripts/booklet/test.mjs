@@ -242,6 +242,30 @@ check('shared settings: stop words, word length and window come from OS Settings
     assert.deepEqual([...os.bkTokens(t)], plain(script.tokens(t)), t);
   os.BK_SETTINGS = os.bkParseSettings([]);
 });
+// ── 5. Job folders: the same name as the OS's Create folder button ──
+check('Job Folder names match the OS button', () => {
+  const grab = re => { const m = re.exec(html); assert.ok(m, 'not found: ' + re); return m[0]; };
+  const btn = vm.createContext({});
+  vm.runInContext([
+    grab(/const VENUE_SHORT_CODES=\{[^}]*\};/), grab(/function sanitizeForFolderName\(str\)\{[\s\S]*?\n\}/), grab(/function suggestedJobFolderName\(ev\)\{[\s\S]*?\n\}/),
+  ].join('\n').replace(/^const /gm, 'var '), btn);
+  const cases = [['Whitfords Brewing Co', '2026-12-01', 'Oyster Sundays & Bubbles'], ['The Ravenswood', '2026-09-01', 'Footy "Finals": Big / Screen?'],
+    ['Hotel Darwin', '2027-01-01', 'NYE…'], ['The Left Bank', '2026-05-01', 'Mother\'s Day.'], ['Loaded Rewards', '2026-11-01', 'Gift cards'], ['Somewhere Else', '2026-03-01', 'Thing']];
+  for (const [venue, start, title] of cases)
+    assert.equal(script.jobFolderName(venue, start, title), btn.suggestedJobFolderName({ venue, start, title }), title);
+  assert.equal(script.jobFolderName('Whitfords Brewing Co', '2026-12-01', 'Oyster Sundays & Bubbles'), 'WBC_DEC26_OYSTER_SUNDAYS_&_BUBBLES');
+  assert.equal(script.jobFolderName('The Ravenswood', '2026-09-01', 'x'), 'RAV_SEP26_X');
+  assert.equal(script.jobFolderName('Somewhere Else', '2026-03-01', 'Thing'), 'MISC_MAR26_THING');
+  const xmas = r1.toCreate.find(c => c.title === 'Christmas Day Lunch');
+  assert.equal(xmas.jobFolderName, 'WBC_DEC26_CHRISTMAS_DAY_LUNCH');
+  assert.equal(xmas.jobFolderUrl, 'https://marlingroupaus.sharepoint.com/sites/MarlinHospitalityMarketing/Shared%20Documents/00.%20Marketing%20OS%20Files/00.%20Marketing%20Activities/WBC_DEC26_CHRISTMAS_DAY_LUNCH');
+  assert.match(xmas.folderNote, /WBC_DEC26_CHRISTMAS_DAY_LUNCH/);
+});
+check('a Job folder note the flow logged is left for Kim, not auto-resolved', () => {
+  const log = [{ ID: '900', DiffKey: 'WBC|folder|christmas-day-lunch|2026-12', Kind: { Value: 'Job folder' }, BookletValue: 'x', OSValue: '', Status: { Value: 'Open' } }];
+  const r = run(wbcRows(), plain(osItems), log);
+  assert.ok(!r.logToResolve.some(l => l.id === '900'));
+});
 check('the guide has the same script as the file', () => {
   const doc = readFileSync(join(root, 'docs', 'BOOKLET_CHECK.md'), 'utf8');
   assert.ok(doc.includes(readFileSync(join(here, 'BookletToJson.ts'), 'utf8').trimEnd()), 'run: node scripts/booklet/build-doc.mjs');

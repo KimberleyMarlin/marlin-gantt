@@ -7733,10 +7733,13 @@ async function unlinkEvArtworkFolder(evId){
 // create one itself, directly under 00. Marketing Activities, with a name you can review and edit
 // first — never silently, and never overwriting a same-named folder (conflictBehavior 'fail').
 const MARKETING_ACTIVITIES_FOLDER_PATH='00. Marketing OS Files/00. Marketing Activities';
+// The agreed Job Folder name, used by this button, the booklet flow (scripts/booklet/BookletToJson.ts,
+// jobFolderName) and the GDR flow: <VENUECODE>_<MMM><YY>_<TITLE>, capitals, spaces as "_".
+// Months are fixed three-letter codes (SEP, not the en-AU "SEPT"); an unknown venue is MISC.
 function suggestedJobFolderName(ev){
-  const venueCode=VENUE_SHORT_CODES[ev.venue]||shortVenue(ev.venue)||'MISC';
-  const d=ev.start?new Date(ev.start+'T00:00:00'):null;
-  const monthYear=d&&!isNaN(d)?d.toLocaleString('en-AU',{month:'short'}).toUpperCase()+String(d.getFullYear()).slice(-2):'';
+  const venueCode=VENUE_SHORT_CODES[ev.venue]||'MISC';
+  const m=/^(\d{4})-(\d{2})/.exec(ev.start||'');
+  const monthYear=m?['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'][Number(m[2])-1]+m[1].slice(2):'';
   const titlePart=sanitizeForFolderName(ev.title||'').toUpperCase().replace(/\s+/g,'_');
   return[venueCode,monthYear,titlePart].filter(Boolean).join('_');
 }
@@ -7763,6 +7766,24 @@ async function linkEvJobFolder(evId){
     if(msgEl){msgEl.textContent='Could not link that folder: '+e.message;msgEl.className='form-msg err';}
   }
 }
+// Creates <name> in 00. Marketing Activities and saves its link as the activity's JobFolderURL. Returns the folder URL.
+async function createJobFolderFor(spId,name,token){
+  const createRes=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/drive/root:/${encodeURIComponent(MARKETING_ACTIVITIES_FOLDER_PATH)}:/children`,{
+    method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({name:name.trim(),folder:{},'@microsoft.graph.conflictBehavior':'fail'})
+  });
+  const createText=await createRes.text();
+  if(!createRes.ok){
+    const parsed=(()=>{try{return JSON.parse(createText);}catch{return null;}})();
+    if(parsed?.error?.code==='nameAlreadyExists')throw new Error(`A folder named "${name.trim()}" already exists in 00. Marketing Activities — check there for the real one before creating another.`);
+    throw new Error(parsed?.error?.message||`HTTP ${createRes.status}`);
+  }
+  const created=JSON.parse(createText);
+  // Same write path as linkEvJobFolder() above.
+  const result=await writeSpLinkField(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${LIST_IDS.campaigns}/items/${spId}`,token,'JobFolderURL',created.webUrl);
+  if(!result.ok)throw new Error(`Folder was created, but saving the link back to this Activity failed (${missingColumnHint(result.error)||result.error}). Open ${created.webUrl} and link it manually.`);
+  return created.webUrl;
+}
 async function createEvJobFolder(evId){
   const ev=EVENTS.find(x=>String(x.id)===String(evId));if(!ev)return;
   const name=prompt('Folder name (inside 00. Marketing Activities):',suggestedJobFolderName(ev));
@@ -7771,21 +7792,8 @@ async function createEvJobFolder(evId){
   if(msgEl){msgEl.textContent='Creating folder…';msgEl.className='form-msg';}
   try{
     const token=await getToken(true);
-    const createRes=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/drive/root:/${encodeURIComponent(MARKETING_ACTIVITIES_FOLDER_PATH)}:/children`,{
-      method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-      body:JSON.stringify({name:name.trim(),folder:{},'@microsoft.graph.conflictBehavior':'fail'})
-    });
-    const createText=await createRes.text();
-    if(!createRes.ok){
-      const parsed=(()=>{try{return JSON.parse(createText);}catch{return null;}})();
-      if(parsed?.error?.code==='nameAlreadyExists')throw new Error(`A folder named "${name.trim()}" already exists in 00. Marketing Activities — check there for the real one before creating another.`);
-      throw new Error(parsed?.error?.message||`HTTP ${createRes.status}`);
-    }
-    const created=JSON.parse(createText);
-    // Same write path as linkEvJobFolder() above.
-    const result=await writeSpLinkField(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${LIST_IDS.campaigns}/items/${ev.spId}`,token,'JobFolderURL',created.webUrl);
-    if(!result.ok)throw new Error(`Folder was created, but saving the link back to this Activity failed (${missingColumnHint(result.error)||result.error}). Open ${created.webUrl} and link it manually.`);
-    ev.jobFolderUrl=created.webUrl;
+    const url=await createJobFolderFor(ev.spId,name,token);
+    ev.jobFolderUrl=url;
     showPop(evId);
   }catch(e){
     if(msgEl){msgEl.textContent='Could not create the folder: '+e.message;msgEl.className='form-msg err';}
@@ -9422,9 +9430,13 @@ async function bkLogCreate(id,btn){
     add(['BookletKey','Booklet Key'],c.bookletKey);
     const saved=await patchImportOptionalFields(`${url}/${created.id}`,token,optional);
     if(saved.failed.length)console.warn('Booklet "Create it": some fields were not saved',saved.failed);
+    // Its Job Folder, named as the flow and the Create folder button name it.
+    let folderMsg='';
+    try{await createJobFolderFor(created.id,suggestedJobFolderName({venue:c.venue,start:c.monthStart,title:c.title}),token);}
+    catch(e){folderMsg=` The Job Folder wasn't created (${e.message}): use Create folder on the activity.`;}
     await bkPatchLog(item,{Status:'Resolved'});item.status='Resolved';
     await loadCampaigns();renderBookletCheck();
-    if(typeof showToast==='function')showToast(`Created "${c.title}" (A-${created.id}) in Submissions`);
+    if(typeof showToast==='function')showToast(`Created "${c.title}" (A-${created.id}) in Submissions.${folderMsg}`);
   }catch(e){alert('Could not create the activity: '+e.message);if(btn){btn.disabled=false;btn.textContent='Create it';}}
 }
 function bkReviewHtml(){
@@ -9437,13 +9449,13 @@ function bkReviewHtml(){
   const open=BOOKLET_CHECK.filter(x=>x.status!=='Resolved'&&(!_bkVenue||x.venue===venueName(_bkVenue)));
   const fromBooklet=EVENTS.filter(e=>e.bookletKey&&!isArchived(e)&&['Intake','Submissions','Submitted'].includes(e.stage)&&(!_bkVenue||e.venue===venueName(_bkVenue)));
   const canEdit=canEditCampaigns();
-  const kinds=[['Possible match','Possible matches: same activity, or a new one?'],['Different','Different from the OS'],['In OS only','In OS, not in booklet'],['Booklet note','Problems in a booklet']];
+  const kinds=[['Possible match','Possible matches: same activity, or a new one?'],['Different','Different from the OS'],['In OS only','In OS, not in booklet'],['Booklet note','Problems in a booklet'],['Job folder','Job folders the flow couldn\'t create']];
   const itemHtml=x=>{
     const ev=bkLogActivity(x);const matches=x.kind==='Different'&&bkLogAlreadyMatches(x);
     return`<div style="border-top:1px solid var(--line);padding-top:8px;display:grid;gap:4px">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:baseline"><span style="font-weight:700;font-size:13px">${escapeAttr(x.title)}</span>${x.field?`<span class="tag t-gr" style="font-size:10px">${escapeAttr(x.field)}</span>`:''}${x.month?`<span class="u-meta">${bkMonthLabel(x.month)}</span>`:''}<span class="u-meta">${escapeAttr(shortVenue(x.venue))}${x.rowNumber?' · row '+escapeAttr(x.rowNumber):''}</span></div>
       ${x.kind==='Possible match'?`<div style="display:grid;gap:2px;font-size:12px;background:var(--surface-alt);border-radius:var(--radius-sm);padding:6px 8px"><div><span class="u-meta">Booklet:</span> ${bkClip(x.bookletValue,220)}</div><div><span class="u-meta">Maybe the same as:</span> ${bkClip(x.osValue,220)}</div><div class="u-meta">The flow didn't create it in case it's a duplicate (for example one that came in as a GDR).</div></div>`:''}
-      ${x.kind==='Different'?`<div style="display:grid;gap:2px;font-size:12px;background:var(--surface-alt);border-radius:var(--radius-sm);padding:6px 8px"><div><span class="u-meta">Booklet:</span> <span title="${escapeAttr(x.bookletValue)}">${bkClip(x.bookletValue,220)}</span></div><div><span class="u-meta">OS:</span> <span title="${escapeAttr(x.osValue)}">${bkClip(x.osValue,220)}</span></div></div>`:x.kind==='Booklet note'?`<div class="u-meta">${escapeAttr(x.bookletValue)}</div>`:''}
+      ${x.kind==='Different'?`<div style="display:grid;gap:2px;font-size:12px;background:var(--surface-alt);border-radius:var(--radius-sm);padding:6px 8px"><div><span class="u-meta">Booklet:</span> <span title="${escapeAttr(x.bookletValue)}">${bkClip(x.bookletValue,220)}</span></div><div><span class="u-meta">OS:</span> <span title="${escapeAttr(x.osValue)}">${bkClip(x.osValue,220)}</span></div></div>`:x.kind==='Booklet note'||x.kind==='Job folder'?`<div class="u-meta">${escapeAttr(x.bookletValue)}</div>`:''}
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         ${ev?`<a href="#" onclick="event.preventDefault();showPop(${ev.id})" style="font-size:12px">Open activity</a>`:x.activityId?`<span class="u-meta">Activity ${escapeAttr(x.activityId)} isn't loaded (archived or deleted?)</span>`:''}
         ${matches?'<span class="tag t-g" style="font-size:10px">Already matches</span>':''}
@@ -17058,7 +17070,7 @@ const BOOKLET_CHECK_LIST_NAME='Booklet Check';
 function bookletCheckColumns(){
   return[
     {name:'DiffKey',displayName:'Diff Key',text:{allowMultipleLines:false,maxLength:255},indexed:true,enforceUniqueValues:true},
-    {name:'Kind',displayName:'Kind',choice:{choices:['Different','Possible match','In OS only','Booklet note'],displayAs:'dropDownMenu',allowTextEntry:false}},
+    {name:'Kind',displayName:'Kind',choice:{choices:['Different','Possible match','In OS only','Booklet note','Job folder'],displayAs:'dropDownMenu',allowTextEntry:false}},
     {name:'Venue',displayName:'Venue',text:{}},
     {name:'Month',displayName:'Month',text:{}},
     {name:'Field',displayName:'Field',text:{}},
