@@ -190,6 +190,14 @@ Create the list in the OS under **Admin & Schema → OS Settings list → Create
     }
     ```
 
+    Also add a **Compose** named `FolderVenueCodes`, pasted as plain text. These are the venue codes the OS uses in **Job Folder names**, which differ from the form's codes:
+
+    ```json
+    {
+      "The Left Bank": "LB", "The Ravenswood": "RAV", "Whitfords Brewing Co": "WBC", "Hotel Darwin": "HD", "Mustang Bar": "MB", "Beerland Brewing": "BL", "Loaded Rewards": "Loaded Rewards", "All Venues": "All Venues"
+    }
+    ```
+
 ### A3. The email
 
 9. Add a **Compose** named `Body`. With **fx**, paste:
@@ -460,6 +468,36 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
        - **Title:** **fx** `outputs('Project_Title')`
        - **Activity Id:** **fx** `body('New_activity')?['ID']`
        - **Status Value:** `Linked`
+    3. **Give the new activity its Job Folder now,** so Luca's artwork always has a folder to go to. GDR Inbox is then only for genuine mismatches. The name follows the OS pattern exactly: `<VENUECODE>_<MONYY>_<TITLE>`, e.g. `WBC_DEC26_OYSTER_SUNDAYS_&_BUBBLES`.
+       - Add a **Compose** named `Folder_title`.
+
+    ```
+    trim(if(endsWith(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' ')),'...'), substring(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' ')), 0, sub(length(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' '))), 3)), if(endsWith(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' ')),'..'), substring(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' ')), 0, sub(length(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' '))), 2)), if(endsWith(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' ')),'.'), substring(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' ')), 0, sub(length(trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' '))), 1)), trim(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(outputs('Project_Title'),'"',''),'*',''),':',''),'<',''),'>',''),'?',''),'/',''),'\\',''),'|',''),'   ',' '),'  ',' '),'  ',' '))))))
+    ```
+
+    *What it does:* The title with the characters SharePoint forbids in folder names removed (" * : < > ? / \ |), double spaces closed up and any trailing full stops dropped.
+
+       - Add a **Compose** named `Folder_name`.
+
+    ```
+    concat(coalesce(outputs('FolderVenueCodes')?[outputs('Venue')], 'MISC'), '_', toUpper(formatDateTime(outputs('Start_date'),'MMM')), formatDateTime(outputs('Start_date'),'yy'), '_', toUpper(replace(outputs('Folder_title'),' ','_')))
+    ```
+
+    *What it does:* The Job Folder name, exactly as the OS names it: venue code, month and year, then the title in capitals with underscores, e.g. WBC_DEC26_OYSTER_SUNDAYS_&_BUBBLES.
+
+       - Add a **Compose** named `Job_folder_link`.
+
+    ```
+    concat('https://marlingroupaus.sharepoint.com/sites/MarlinHospitalityMarketing/Shared%20Documents/00.%20Marketing%20OS%20Files/00.%20Marketing%20Activities/', uriComponent(outputs('Folder_name')))
+    ```
+
+    *What it does:* The link to that folder, saved as the activity's Job Folder.
+
+       - Add **Create new folder** (SharePoint): **Site Address** as above, **List or Library** `Documents`, **Folder Path** **fx** `concat('00. Marketing OS Files/00. Marketing Activities/', outputs('Folder_name'))`.
+       - Add **Update item** on Activities: **Id** **fx** `body('New_activity')?['ID']`, **Title** **fx** `outputs('Project_Title')`, **JobFolderURL** **fx** `outputs('Job_folder_link')`. If JobFolderURL isn't offered (Hyperlink column), use **Send an HTTP request to SharePoint** with `ValidateUpdateListItem`, `"FieldName":"JobFolderURL"` and `"FieldValue":"` + **fx** `outputs('Job_folder_link')` + `, Job Folder"`.
+       - **If the folder can't be made, carry on.** Add **Create item** on `Activity Comments` with **Title** **fx** `outputs('Project_Title')`, **Comment** `Job Folder could not be created automatically. The approval flow will create it.`, and **CampaignId** **fx** `body('New_activity')?['ID']`. On this step, select **… → Configure run after**, tick **has failed** (untick **is successful**) for **Create new folder**, and select **Done**.
+
+    **Your existing approval flow** (the one that makes Job Folders on approval) must now **skip activities that already have a folder**, so there are never two. Open it in Power Automate and, right after its trigger, add a **Condition**: **fx** `empty(triggerOutputs()?['body/JobFolderURL'])` **is equal to** **fx** `true`. Move its folder steps into **"True"**, and leave **"False"** empty. If its trigger doesn't include the item's fields, add **Get item** first and use `body('Get_item')?['JobFolderURL']` instead.
 
 ### A5. Tidy up (outside the Scope)
 
@@ -893,6 +931,8 @@ Other cases tested:
 | A calendar card still shows a tinted placeholder | The activity has no featured image, no Artwork File, and no picture in its Linked Artwork Folder or **GDR …** subfolders | Use the activity's **Featured image** picker, or follow "Backfill missing artwork" |
 | A card shows the requester's reference picture, not Luca's artwork | That picture was set as the featured image or Artwork File earlier | Pick the right one with **Featured image**. The flow never replaces an existing picture. |
 | Flagging 50+ emails at once is slow or some fail | Power Automate rate limits | Flag about 20 at a time, a few minutes apart, and re-flag any that stay flagged |
+| A new GDR activity has no Job Folder | **Create new folder** failed: there's a note on the activity | Approve it (the approval flow makes the folder), or use **Create folder** on the activity page |
+| Two folders for one activity | The approval flow doesn't yet skip activities that already have a folder | Add the one Condition described after Flow A step 41, then delete the empty duplicate |
 | His signature logo got saved | It came as a normal attachment over 20KB | Raise `20000` in step 15 (e.g. `60000`) |
 | Create file fails with "already exists" | Two emails with the same file name arrived in the same minute | Rare. Resubmit that run a minute later. |
 | Catch-up emails you that a week had 25 emails | Outlook returns at most 25 per request | Re-run from that week's date, and in step 6.4 change `7` to `3` days |

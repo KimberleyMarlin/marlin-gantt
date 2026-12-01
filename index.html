@@ -7731,7 +7731,8 @@ const MARKETING_ACTIVITIES_FOLDER_PATH='00. Marketing OS Files/00. Marketing Act
 function suggestedJobFolderName(ev){
   const venueCode=VENUE_SHORT_CODES[ev.venue]||shortVenue(ev.venue)||'MISC';
   const d=ev.start?new Date(ev.start+'T00:00:00'):null;
-  const monthYear=d&&!isNaN(d)?d.toLocaleString('en-AU',{month:'short'}).toUpperCase()+String(d.getFullYear()).slice(-2):'';
+  // Three letters (SEP, not the browser's "Sept"), so Power Automate's formatDateTime 'MMM' gives the same name.
+  const monthYear=d&&!isNaN(d)?d.toLocaleString('en-AU',{month:'short'}).slice(0,3).toUpperCase()+String(d.getFullYear()).slice(-2):'';
   const titlePart=sanitizeForFolderName(ev.title||'').toUpperCase().replace(/\s+/g,'_');
   return[venueCode,monthYear,titlePart].filter(Boolean).join('_');
 }
@@ -7757,6 +7758,24 @@ async function linkEvJobFolder(evId){
   }catch(e){
     if(msgEl){msgEl.textContent='Could not link that folder: '+e.message;msgEl.className='form-msg err';}
   }
+}
+// Creates an activity's Job Folder with the standard name (suggestedJobFolderName) and saves
+// JobFolderURL, without asking. Used when "Keep separate" makes an activity from a GDR, so Luca's
+// artwork always has a folder to go to. Returns {url} or {error}; never throws.
+async function autoCreateJobFolder(ev){
+  if(!ev||ev.jobFolderUrl)return{url:ev?.jobFolderUrl||''};
+  try{
+    const token=await getToken(true);
+    const name=suggestedJobFolderName(ev);
+    const res=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/drive/root:/${encodeURIComponent(MARKETING_ACTIVITIES_FOLDER_PATH)}:/children`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({name,folder:{},'@microsoft.graph.conflictBehavior':'fail'})});
+    const text=await res.text();
+    if(!res.ok){const parsed=(()=>{try{return JSON.parse(text);}catch{return null;}})();return{error:parsed?.error?.code==='nameAlreadyExists'?`a folder named "${name}" already exists, so link it on the activity if it's the right one`:(parsed?.error?.message||'HTTP '+res.status)};}
+    const created=JSON.parse(text);
+    const result=await writeSpLinkField(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${LIST_IDS.campaigns}/items/${ev.spId}`,token,'JobFolderURL',created.webUrl);
+    if(!result.ok)return{error:'the folder was created but its link could not be saved: '+(missingColumnHint(result.error)||result.error)};
+    ev.jobFolderUrl=created.webUrl;
+    return{url:created.webUrl};
+  }catch(e){return{error:e.message};}
 }
 async function createEvJobFolder(evId){
   const ev=EVENTS.find(x=>String(x.id)===String(evId));if(!ev)return;
@@ -16718,8 +16737,12 @@ async function keepDesignRequestSeparate(drId,btn){
     const created=await res.json();
     await patchDesignRequest(r,{ActivityLookupId:Number(created.id),Status:'Linked'});
     r.activityId=String(created.id);r.status='Linked';
-    await loadCampaigns();renderApprovals();
-    if(typeof showToast==='function')showToast(`Created "${fields.Title}" (A-${created.id}) in Submissions and linked GDR #${r.gdrNumber}`);
+    await loadCampaigns();
+    // Give the new activity its Job Folder straight away, so Luca's artwork has somewhere to go.
+    const newEv=EVENTS.find(e=>String(e.spId)===String(created.id));
+    const folder=newEv?await autoCreateJobFolder(newEv):{error:'activity not loaded yet'};
+    renderApprovals();
+    if(typeof showToast==='function')showToast(`Created "${fields.Title}" (A-${created.id}) in Submissions and linked GDR #${r.gdrNumber}${folder.url?', with its Job Folder':` (Job Folder not created: ${folder.error}; the approval flow will make it)`}`);
   }catch(e){alert('Could not create the activity: '+e.message);}
   if(btn){btn.disabled=false;btn.textContent='Keep separate';}
 }
