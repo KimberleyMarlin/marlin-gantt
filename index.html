@@ -15070,9 +15070,14 @@ function pickMyWorkTab(tab){_mwTab=tab;renderMyWork();}
 function activityRef(ev){return ev?.spId?`A-${ev.spId}`:'';}
 // GDRs arrive through Jotform; its submission ID (JotformSubmissionId) is shown as "GDR #…" and is
 // what Luca's artwork reply to the Jotform notification email carries in its subject.
+// A design request's label: "GDR #…" for graphic design, "WDR #…" for web design.
+function drLabel(r){return `${r?.requestType==='WDR'?'WDR':'GDR'} #${r?.gdrNumber||''}`;}
 function gdrRef(ev){
-  const nums=[...new Set([ev?.jotformId,...(typeof gdrsForActivity==='function'?gdrsForActivity(ev).map(r=>r.gdrNumber):[])].filter(Boolean))];
-  return nums.length?'GDR '+nums.map(n=>'#'+n).join(', '):'';
+  const rs=typeof gdrsForActivity==='function'?gdrsForActivity(ev):[];
+  const by={GDR:new Set(),WDR:new Set()};
+  if(ev?.jotformId&&!rs.some(r=>r.gdrNumber===ev.jotformId))by.GDR.add(ev.jotformId);
+  rs.forEach(r=>{if(r.gdrNumber)by[r.requestType==='WDR'?'WDR':'GDR'].add(r.gdrNumber);});
+  return ['GDR','WDR'].filter(k=>by[k].size).map(k=>k+' '+[...by[k]].map(n=>'#'+n).join(', ')).join(' · ');
 }
 function activityRefHtml(ev){const r=activityRef(ev);const g=gdrRef(ev);return (r?`<span class="tag t-gr" style="font-size:10px;font-variant-numeric:tabular-nums" title="Activity reference — keep [${r}] in email subjects about this activity">${r}</span>`:'')+(g?` <span class="tag t-gr" style="font-size:10px;font-variant-numeric:tabular-nums" title="Jotform submission ID of the Graphic Design Request">${escapeAttr(g)}</span>`:'')+(ev?.bookletKey?` <span class="tag t-a" style="font-size:10px" title="Created by the booklet flow from the venue's Venue Activation Booklet. Check it, then approve as usual.">From booklet</span>`:'')+(ev?.sourceEmailId?` <span class="tag t-gr" style="font-size:10px" title="Created by the Flag to file flow from an email you flagged in Outlook">From flagged email</span>`:'');}
 function activityFromRef(text){
@@ -15087,22 +15092,27 @@ function activityFromRef(text){
 // Folder (which Flow B sets to the Job Folder when it saves a designer's attachments).
 function artworkReceived(ev){return !!(ev&&(ev.artworkFile||ev.linkedArtworkFolderUrl));}
 const DESIGN_TICKET_TYPES=['Design Asset','Print / Signage'];
+const WEB_TICKET_TYPES=['Web Update'];
 // "Request artwork": a pre-filled email to the design ticket's owner (default the design lead),
 // with the [A-1234] reference in the subject so the reply can be filed automatically.
 function requestArtwork(evId){
   const ev=EVENTS.find(e=>e.id===evId||String(e.spId)===String(evId));if(!ev)return;
   const ref=activityRef(ev);
-  const tickets=jobTicketsForActivity(ev).tickets.filter(t=>DESIGN_TICKET_TYPES.includes(t.category));
+  // Web Design Requests (WDR) go to the web ticket's owner (default Didier); everything else to design.
+  const drs=gdrsForActivity(ev);
+  const isWeb=drs.length>0&&drs.every(r=>r.requestType==='WDR');
+  const types=isWeb?WEB_TICKET_TYPES:DESIGN_TICKET_TYPES;
+  const tickets=jobTicketsForActivity(ev).tickets.filter(t=>types.includes(t.category));
   const openTicket=tickets.find(t=>t.status!=='Done')||tickets[0];
-  const to=openTicket?.assignedTo||ROLE_EMAILS.designer||'luca@marlingroup.com.au';
+  const to=openTicket?.assignedTo||(isWeb?ROLE_EMAILS.web||DEFAULT_WEB_OWNER_EMAIL:ROLE_EMAILS.designer||'luca@marlingroup.com.au');
   const due=openTicket?.due||earliestGdrFinalDue(ev)||ev.designBriefDue||'';
   const link=window.location.origin+window.location.pathname+'?activity='+encodeURIComponent(ev.spId);
   const strip=v=>String(v||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
   const lines=[
     `Hi ${ticketOwnerName(to)},`,'',
-    `Please design the artwork for this activity. Reply to this email with the final artwork attached and keep "[${ref}]" in the subject, so it saves into the activity's folder automatically.`,'',
+    `Please ${isWeb?'build the web work':'design the artwork'} for this activity. Reply to this email with the final artwork attached and keep "[${ref}]" in the subject, so it saves into the activity's folder automatically.`,'',
     `Activity: ${ev.title}`,`Reference: ${ref}`,
-    ...(gdrsForActivity(ev).length?gdrsForActivity(ev).map(r=>`GDR #${r.gdrNumber}: ${r.title}${gdrDeadlinesText(r)?' ('+gdrDeadlinesText(r)+')':''}`):[gdrRef(ev)?`Jotform request: ${gdrRef(ev)}`:null]),`Venue: ${ev.venue||'TBC'}`,
+    ...(drs.length?drs.map(r=>`${drLabel(r)}: ${r.title}${gdrDeadlinesText(r)?' ('+gdrDeadlinesText(r)+')':''}`):[gdrRef(ev)?`Jotform request: ${gdrRef(ev)}`:null]),`Venue: ${ev.venue||'TBC'}`,
     `Dates: ${ev.start?fmtDate(ev.start):'TBC'}${ev.end&&ev.end!==ev.start?' to '+fmtDate(ev.end):''}`,
     due?`Artwork due: ${fmtDate(due)}`:null,
     (ev.assetsNeeded||[]).length?`Assets needed: ${ev.assetsNeeded.join(', ')}`:null,
@@ -15114,7 +15124,7 @@ function requestArtwork(evId){
     ev.description?`Details: ${strip(ev.description).slice(0,600)}`:null,'',
     `Open the activity: ${link}`
   ].filter(l=>l!==null);
-  const subject=`[${ref}] ${gdrRef(ev)||'GDR'} – ${ev.title} – ${ev.venue||'TBC'}`;
+  const subject=`[${ref}] ${gdrRef(ev)||(isWeb?'WDR':'GDR')} – ${ev.title} – ${ev.venue||'TBC'}`;
   window.location.href=`mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(lines.join('\n'))}`;
 }
 
@@ -17072,6 +17082,10 @@ function designRequestColumns(){
     {name:'ReceivedDate',displayName:'Received Date',dateTime:{displayAs:'default',format:'dateTime'}},
     look('Activity','Activity'),
     look('SuggestedActivity','Suggested Activity'),
+    // WDR (Web Design Request) uses the same Jotform cells as a GDR, so one list holds both.
+    {name:'RequestType',displayName:'Request Type',choice:{choices:['GDR','WDR'],displayAs:'dropDownMenu',allowTextEntry:false},defaultValue:{value:'GDR'}},
+    {name:'RequiredOutput',displayName:'Required Output',text:{allowMultipleLines:true}},
+    {name:'LoadedRewards',displayName:'Loaded Rewards',boolean:{}},
     {name:'Status',displayName:'Status',choice:{choices:DESIGN_REQUEST_STATUSES,displayAs:'dropDownMenu',allowTextEntry:false},defaultValue:{value:'New'}},
   ];
 }
@@ -17108,8 +17122,8 @@ async function renderDesignRequestsSetup(){
     }catch(e){missing=[];console.warn(e);}
   }
   const exists=!!LIST_IDS.designRequests;
-  el.innerHTML=`<div class="card"><div class="card-h"><span class="card-title">Design Requests list (GDRs)</span></div><div class="card-body" style="padding:14px 16px">
-    <div class="u-meta" style="margin-bottom:8px">One row per Jotform Graphic Design Request, filled in by the Power Automate flows in the GDR guide. One activity can have many design requests.</div>
+  el.innerHTML=`<div class="card"><div class="card-h"><span class="card-title">Design Requests list (GDRs and WDRs)</span></div><div class="card-body" style="padding:14px 16px">
+    <div class="u-meta" style="margin-bottom:8px">One row per Jotform Graphic (GDR) or Web (WDR) Design Request, filled in by the Power Automate flows in the GDR guide. One activity can have many design requests.</div>
     ${!exists?`<div style="font-size:13px;margin-bottom:10px">The <strong>Design Requests</strong> list doesn't exist yet.</div><button class="btn btn-p" onclick="createDesignRequestsList(this)">Create the Design Requests list</button>`
       :missing.length?`<div style="font-size:13px;margin-bottom:10px">The list exists, but ${missing.length} column${missing.length===1?' is':'s are'} missing: ${missing.map(c=>escapeAttr(c.displayName)).join(', ')}.</div><button class="btn btn-p" onclick="createDesignRequestsList(this)">Add the missing columns</button>`
       :`<div style="font-size:13px">✓ Ready: the list and all ${designRequestColumns().length} columns exist.</div>`}
@@ -17339,6 +17353,9 @@ async function loadDesignRequests(){
       firstDraftDue:d(f.FirstDraftDue),finalVersionDue:d(f.FinalVersionDue),expectedDelivery:d(f.ExpectedDelivery),receivedDate:f.ReceivedDate||item.createdDateTime||'',
       activityId:f.ActivityLookupId!=null&&f.ActivityLookupId!==''?String(f.ActivityLookupId):'',
       suggestedActivityId:f.SuggestedActivityLookupId!=null&&f.SuggestedActivityLookupId!==''?String(f.SuggestedActivityLookupId):'',
+      requestType:/^wdr$/i.test(String(f.RequestType?.Value??f.RequestType??'').trim())?'WDR':'GDR',
+      requiredOutput:String(f.RequiredOutput||'').replace(/<br\s*\/?>/gi,', ').replace(/<[^>]*>/g,'').trim(),
+      loadedRewards:f.LoadedRewards===true||/^(yes|true)$/i.test(String(f.LoadedRewards??'')),
       status:normaliseGdrStatus(f.Status)
     };});
     DESIGN_REQUESTS_STATE={status:'loaded',error:''};
@@ -17364,22 +17381,22 @@ async function linkDesignRequest(drId,activitySpId){
     await patchDesignRequest(r,{ActivityLookupId:Number(activitySpId),Status:'Linked'});
     r.activityId=String(activitySpId);r.status='Linked';
     renderApprovals();refreshActivityDetailIfOpen();
-    if(typeof showToast==='function')showToast(`GDR #${r.gdrNumber} linked to "${ev?.title||'A-'+activitySpId}"`);
+    if(typeof showToast==='function')showToast(`${drLabel(r)} linked to "${ev?.title||'A-'+activitySpId}"`);
   }catch(e){alert('Could not link the design request: '+e.message);}
 }
 // "Keep separate": a new activity at Submissions made from the GDR, then linked to it.
 async function keepDesignRequestSeparate(drId,btn){
   const r=DESIGN_REQUESTS.find(x=>x.id===String(drId));if(!r)return;
   if(!canApproveCampaigns()){alert('Only approvers can create activities from design requests.');return;}
-  if(!confirm(`Create a new activity in Submissions for GDR #${r.gdrNumber} "${r.title}" and link it?`))return;
+  if(!confirm(`Create a new activity in Submissions for ${drLabel(r)} "${r.title}" and link it?`))return;
   if(btn){btn.disabled=true;btn.textContent='Creating…';}
   const plus14=(()=>{const x=new Date();x.setDate(x.getDate()+14);return toLocalISODate(x);})();
   const start=r.expectedDelivery||r.finalVersionDue||plus14;
   const desc=[r.venue?'':`⚠ No venue on the GDR (code ${r.venueCode||'blank'}), so it's filed under All Venues. Set the venue.`,r.details,r.content,
-    `First draft: ${r.firstDraftDue||'—'} · Final version: ${r.finalVersionDue||'—'} · Expected delivery: ${r.expectedDelivery||'—'}`,`GDR #${r.gdrNumber}`,
+    `First draft: ${r.firstDraftDue||'—'} · Final version: ${r.finalVersionDue||'—'} · Expected delivery: ${r.expectedDelivery||'—'}`,r.requiredOutput?`Required output: ${r.requiredOutput}`:'',drLabel(r),
     `Submitted by: ${r.requesterName||'Unknown'}${r.requesterEmail?' ('+r.requesterEmail+')':''}`].filter(Boolean).join('\n\n');
-  const fields={Title:r.title||`GDR #${r.gdrNumber}`,Venue:r.venue||'All Venues',ActivityType:'Campaign',Start:start+'T12:00:00Z',End:start+'T12:00:00Z',
-    WorkflowStage:'Intake',Status:'Active',ActivityGroup:'Venue, Brand & Collateral',ActivitySubtype:'Brand Assets',Description:desc,JotformSubmissionId:r.gdrNumber};
+  const fields={Title:r.title||drLabel(r),Venue:r.venue||'All Venues',ActivityType:'Campaign',Start:start+'T12:00:00Z',End:start+'T12:00:00Z',
+    WorkflowStage:'Intake',Status:'Active',ActivityGroup:'Venue, Brand & Collateral',ActivitySubtype:r.requestType==='WDR'?'Website Update':'Brand Assets',Description:desc,JotformSubmissionId:r.gdrNumber,...(r.loadedRewards?{LoadedRewards:true}:{})};
   try{
     const token=await getToken(true);
     const url=`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${LIST_IDS.campaigns}/items`;
@@ -17403,7 +17420,7 @@ async function keepDesignRequestSeparate(drId,btn){
       catch(e){folder={error:e.message};}
     }else if(newEv)folder={url:newEv.jobFolderUrl};
     renderApprovals();
-    if(typeof showToast==='function')showToast(`Created "${fields.Title}" (A-${created.id}) in Submissions and linked GDR #${r.gdrNumber}${folder.url?', with its Job Folder':` (Job Folder not created: ${folder.error}; the approval flow will make it)`}`);
+    if(typeof showToast==='function')showToast(`Created "${fields.Title}" (A-${created.id}) in Submissions and linked ${drLabel(r)}${folder.url?', with its Job Folder':` (Job Folder not created: ${folder.error}; the approval flow will make it)`}`);
   }catch(e){alert('Could not create the activity: '+e.message);}
   if(btn){btn.disabled=false;btn.textContent='Keep separate';}
 }
@@ -17430,9 +17447,10 @@ function designRequestCardHtml(r){
   const canAct=canApproveCampaigns();
   return`<div class="appr-card">
     <div class="appr-h"><div>
-      <div style="font-size:14px;font-weight:700;margin-bottom:3px">${escapeAttr(r.title||'Untitled request')} <span class="tag t-gr" style="font-size:10px">GDR #${escapeAttr(r.gdrNumber)}</span> <span class="tag ${r.status==='Suggested'?'t-a':'t-gr'}" style="font-size:10px">${escapeAttr(r.status)}</span></div>
+      <div style="font-size:14px;font-weight:700;margin-bottom:3px">${escapeAttr(r.title||'Untitled request')} <span class="tag ${r.requestType==='WDR'?'t-a':'t-gr'}" style="font-size:10px" title="${r.requestType==='WDR'?'Web Design Request':'Graphic Design Request'}">${escapeAttr(drLabel(r))}</span> <span class="tag ${r.status==='Suggested'?'t-a':'t-gr'}" style="font-size:10px">${escapeAttr(r.status)}</span></div>
       <div class="u-meta">${escapeAttr(r.venue||'No venue'+(r.venueCode?' (code '+r.venueCode+')':''))} · ${escapeAttr(r.requesterName||'Unknown requester')}${r.receivedDate?' · received '+fmtShort(String(r.receivedDate).split('T')[0]):''}</div>
       ${gdrDeadlinesText(r)?`<div class="u-meta">${escapeAttr(gdrDeadlinesText(r))}</div>`:''}
+      ${r.requiredOutput||r.loadedRewards?`<div class="u-meta">${[r.requiredOutput?'Required output: '+escapeAttr(r.requiredOutput):'',r.loadedRewards?'Needed for Loaded Rewards':''].filter(Boolean).join(' · ')}</div>`:''}
       ${sug?`<div style="margin-top:6px;font-size:12px">Suggested activity: <a href="#" onclick="event.preventDefault();showPop(${sug.id})" style="color:var(--accent)">${escapeAttr(sug.title)} · ${activityRef(sug)}</a> <span class="u-meta">(${escapeAttr(shortVenue(sug.venue))}, ${fmtShort(sug.start)})</span></div>`:''}
       ${linked?`<div style="margin-top:6px;font-size:12px">Linked to <a href="#" onclick="event.preventDefault();showPop(${linked.id})" style="color:var(--accent)">${escapeAttr(linked.title)} · ${activityRef(linked)}</a></div>`:''}
     </div>
@@ -17475,7 +17493,7 @@ function designRequestsBlockHtml(){
   }
   if(recent.length){
     h+=`<details style="margin-top:6px"><summary class="u-meta" style="cursor:pointer">Linked recently (${recent.length}), last 14 days</summary>
-      ${recent.map(r=>{const ev=EVENTS.find(e=>String(e.spId)===r.activityId);return`<div class="u-meta" style="padding:4px 0 4px 12px">GDR #${escapeAttr(r.gdrNumber)} · ${escapeAttr(r.title)} → ${ev?`<a href="#" onclick="event.preventDefault();showPop(${ev.id})" style="color:var(--accent)">${escapeAttr(ev.title)} · ${activityRef(ev)}</a>`:'A-'+escapeAttr(r.activityId)} · ${escapeAttr(r.status)}</div>`;}).join('')}
+      ${recent.map(r=>{const ev=EVENTS.find(e=>String(e.spId)===r.activityId);return`<div class="u-meta" style="padding:4px 0 4px 12px">${escapeAttr(drLabel(r))} · ${escapeAttr(r.title)} → ${ev?`<a href="#" onclick="event.preventDefault();showPop(${ev.id})" style="color:var(--accent)">${escapeAttr(ev.title)} · ${activityRef(ev)}</a>`:'A-'+escapeAttr(r.activityId)} · ${escapeAttr(r.status)}</div>`;}).join('')}
     </details>`;
   }
   return h+'<div style="height:16px"></div>';
@@ -17483,7 +17501,7 @@ function designRequestsBlockHtml(){
 function designRequestsSectionHtml(ev){
   const rs=gdrsForActivity(ev);
   if(!rs.length)return'';
-  return`<div class="pop-section">Design requests (GDRs)</div>`+rs.map(r=>`<div class="task-item" style="padding:6px 0"><div class="task-info"><div class="task-name">GDR #${escapeAttr(r.gdrNumber)} · ${escapeAttr(r.title)}</div><div class="task-meta"><span>${escapeAttr(r.requesterName||'Unknown')}</span>${gdrDeadlinesText(r)?`<span>${escapeAttr(gdrDeadlinesText(r))}</span>`:''}<span class="tag ${r.status==='Artwork received'?'t-g':'t-gr'}" style="font-size:10px">${escapeAttr(r.status)}</span></div></div></div>`).join('');
+  return`<div class="pop-section">Design requests (GDRs and WDRs)</div>`+rs.map(r=>`<div class="task-item" style="padding:6px 0"><div class="task-info"><div class="task-name">${escapeAttr(drLabel(r))} · ${escapeAttr(r.title)}</div><div class="task-meta"><span>${escapeAttr(r.requesterName||'Unknown')}</span>${gdrDeadlinesText(r)?`<span>${escapeAttr(gdrDeadlinesText(r))}</span>`:''}<span class="tag ${r.status==='Artwork received'?'t-g':'t-gr'}" style="font-size:10px">${escapeAttr(r.status)}</span></div></div></div>`).join('');
 }
 
 // One-off clean-up for the five-stage change: activities still stored as In Build or Ready for
@@ -20942,7 +20960,7 @@ async function mergeActivityRun(src,tgt,plan){
   say('Moving design requests…');
   for(const r of plan.gdrs){
     const f={};if(r.activityId===String(src.spId))f.ActivityLookupId=Number(tgt.spId);if(r.suggestedActivityId===String(src.spId))f.SuggestedActivityLookupId=Number(tgt.spId);
-    try{await patchDesignRequest(r,f);if(f.ActivityLookupId)r.activityId=String(tgt.spId);if(f.SuggestedActivityLookupId)r.suggestedActivityId=String(tgt.spId);moved.gdrs++;}catch(e){failed.push(`GDR #${r.gdrNumber}: ${e.message}`);}
+    try{await patchDesignRequest(r,f);if(f.ActivityLookupId)r.activityId=String(tgt.spId);if(f.SuggestedActivityLookupId)r.suggestedActivityId=String(tgt.spId);moved.gdrs++;}catch(e){failed.push(`${drLabel(r)}: ${e.message}`);}
   }
   say('Moving notes…');
   for(const c of plan.notes){
