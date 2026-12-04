@@ -20,7 +20,7 @@ Tick these off first. Setting up the flows takes about an hour.
 
 - [ ] **Your Marlin Microsoft 365 account.** You'll build the flows at **make.powerautomate.com**. A normal business licence is enough: everything here uses standard connectors.
 - [ ] **Edit access to the Marketing SharePoint site.** That's the Activities list, Activity Comments, Documents and the new Design Requests list. You already have this if you can edit activities in the OS.
-- [ ] **Create the Design Requests list:** OS → **Admin & Schema** → **Design Requests list (GDRs)** → **Create the Design Requests list**. It should then say "✓ Ready".
+- [ ] **Create the Design Requests list:** OS → **Admin & Schema** → **Design Requests list (GDRs and WDRs)** → **Create the Design Requests list**. It should then say "✓ Ready". **If you created it before WDRs were added,** select **Add missing** there to add **Request Type**, **Required Output** and **Loaded Rewards**.
 - [ ] **Create the OS Settings list:** OS → **Admin & Schema** → **OS Settings list** → **Create the OS Settings list**. This holds the shared matching rules.
 - [ ] **Create the Jotform Submission ID column on Activities:** OS → **Admin & Schema** → **Proposed SharePoint columns** → **Add missing**. Check that **Jotform Submission ID** and **Source Email Id** are in the list it shows.
 - [ ] **Create a GDR Inbox folder.** In SharePoint, go to **Documents → 00. Marketing OS Files → + New → Folder** and name it `GDR Inbox`. Anything that can't be matched lands here, so nothing is lost.
@@ -37,7 +37,7 @@ Tick these off first. Setting up the flows takes about an hour.
 | Feature | Where |
 |---|---|
 | **A-1234** reference on every activity, plus **GDR #<number>** where it came from Jotform | Activity header, Submissions and Pipeline cards, Queues. Search finds `A-1234`, `GDR #…` or a bare GDR number. |
-| **Design Requests list setup** | **Admin & Schema → Design Requests list (GDRs)**: creates the list, or adds missing columns, in one click |
+| **Design Requests list setup** | **Admin & Schema → Design Requests list (GDRs and WDRs)**: creates the list, or adds missing columns, in one click |
 | **✉ Request artwork**, **Artwork received**, Go Live artwork check | As before: activity Design section and Queues |
 | **Design requests in Submissions** | A **Design requests** section at the top of Submissions lists New, Suggested and unlinked GDRs. Each has **Link** (accept the suggestion), **Keep separate** (make a new activity for it) and **Link to another…** (pick an activity, nearby ones at the same venue first). Approvers only. |
 | **GDRs on each activity** | The activity page lists its linked GDRs (number, requester, deadlines, status), and its header shows all its GDR numbers |
@@ -213,6 +213,8 @@ Create the list in the OS under **Admin & Schema → OS Settings list → Create
     triggerOutputs()?['body/receivedDateTime']
     ```
 
+    Then add a **Compose** named `Subject`. With **fx**, paste `triggerOutputs()?['body/subject']`. It tells a GDR from a WDR.
+
 ### A4. The core steps (inside one Scope)
 
 Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it by copying.
@@ -225,6 +227,32 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
     ```
 
     *What it does:* Finds the number in the "Edit this submission" link (works whether Outlook has wrapped the link in SafeLinks or not).
+
+
+    Then add three more **Composes**. They let the same steps handle Web Design Requests (see "WDR flow" below). For a GDR they give `GDR`, `false` and blank.
+    - `Request_type`
+
+    ```
+    if(contains(coalesce(outputs('Subject'),''),'WDR -'), 'WDR', 'GDR')
+    ```
+
+    *What it does:* GDR or WDR, from the email subject. Flow A and the WDR flow use the same steps, so this tells them apart.
+
+    - `Loaded_rewards`
+
+    ```
+    equals(toLower(if(contains(outputs('Body'),'id="value_45"'), trim(replace(replace(replace(replace(last(split(first(split(last(split(outputs('Body'),'id="value_45"')),'</')),'>')),'&amp;','&'),'&nbsp;',' '),'&#039;',''''),'&#39;','''')), '')), 'yes')
+    ```
+
+    *What it does:* WDR only: true if "Do you need this for Loaded Rewards?" (value_45) is Yes. A GDR has no such cell, so it is false.
+
+    - `Required_output`
+
+    ```
+    trim(replace(replace(replace(replace(if(contains(outputs('Body'),'id="value_64"'), substring(first(split(last(split(outputs('Body'),'id="value_64"')),'</td>')), add(indexOf(first(split(last(split(outputs('Body'),'id="value_64"')),'</td>')),'>'),1)), ''),'<br />',', '),'<br/>',', '),'<br>',', '),'&amp;','&'))
+    ```
+
+    *What it does:* WDR only: the Required Output cell (value_64), e.g. "Website Updates, Web Design". Blank for a GDR.
 
 13. Add a **Condition**: **fx** `empty(outputs('Submission_ID'))` **is equal to** **fx** `false`. Put **steps 14–41 in "True"**. "False" stays empty: an email without an edit link is ignored.
 14. Add a **Compose** named `Venue_code`.
@@ -390,6 +418,9 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
     - **FirstDraftDue / FinalVersionDue / ExpectedDelivery:** as in step 33
     - **ReceivedDate:** **fx** `outputs('Received')`
     - **Status Value:** `New`
+    - **RequestType Value:** **fx** `outputs('Request_type')`
+    - **RequiredOutput:** **fx** `outputs('Required_output')`
+    - **LoadedRewards:** **fx** `outputs('Loaded_rewards')`
 35. Add **Get items**, rename it `Open_activities`, with **List** `Marketing & Activations 2026`.
     - **Filter Query:** type `Venue eq '`, then **fx** `outputs('Venue')`, then type `' and WorkflowStage ne 'Done'`
     - **Top Count:** `500`
@@ -461,7 +492,8 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
        - **WorkflowStage Value:** `Intake`
        - **Status Value:** `Active`
        - **ActivityGroup Value:** `Venue, Brand & Collateral`
-       - **ActivitySubtype:** `Brand Assets`
+       - **ActivitySubtype:** **fx** `if(equals(outputs('Request_type'),'WDR'), 'Website Update', 'Brand Assets')`. A WDR's activity is a Website Update, so its job ticket goes to the web queue (Didier) on approval.
+       - **LoadedRewards:** **fx** `outputs('Loaded_rewards')`. Only a WDR that answered Yes sets it.
        - **Description:** **fx** `outputs('Description')`
        - **JotformSubmissionId:** **fx** `outputs('Submission_ID')`
     2. Add **Update item** on `Design Requests`:
@@ -504,6 +536,27 @@ Everything from here sits inside a **Scope**, so the Catch-up flow can reuse it 
 
 42. **After** the `GDR_core` Scope, add **Mark as read or unread (V3)**. Set **Message Id** to dynamic content **Message Id**, and **Mark as** to `Read`.
 43. Select **Save**.
+
+---
+
+## WDR flow: "WDR email → Design Request"
+
+**Web Design Requests (WDRs) are handled exactly like GDRs.** The WDR Jotform sends the same email with the same cells, and its subject starts `WDR -`. It also adds two cells:
+- **Required Output** (`value_64`), e.g. "Website Updates, Web Design", saved on the Design Request.
+- **"Do you need this for Loaded Rewards?"** (`value_45`). If it's **Yes**, the new activity is marked **Loaded Rewards**.
+
+The Jotform confirmation email ("We have received your response for WDR …") has no dash after WDR, so the subject filter skips it, as it does for GDRs.
+
+**Build it from Flow A:**
+1. Open Flow A, select **… → Save as**, name the copy `WDR email → Design Request`, and select **Save**. Open the copy from **My flows**.
+2. Open its trigger and change **Subject Filter** to `WDR -`. Leave **From** as `noreply@formresponse.com`.
+3. Select **Save**, then **Turn on**.
+
+Nothing else changes. `Request_type` reads `WDR` from the subject, so the Design Request is saved as a WDR. A new activity is a **Website Update**, so on approval its job ticket goes to the web queue (Didier). It gets its Job Folder at creation, named the same way. The matching is the same, and it only ever suggests.
+
+**In the OS:** WDRs show a **WDR #…** badge on Design Request cards and next to the activity's A-number. On an activity whose requests are all WDRs, **Request artwork** emails the web ticket's owner (Didier by default) instead of Luca.
+
+**Didier's replies:** Flow B only watches Luca's emails. Flag Didier's reply to file it (Flow B2), or make a copy of Flow B with **From** set to Didier's address.
 
 ---
 
@@ -1026,7 +1079,7 @@ If calendar cards show plain tinted placeholders even though Luca's artwork is i
 
 ---
 
-## Catch-up flow: process older GDR emails
+## Catch-up flow: process older GDR and WDR emails
 
 Run this whenever you want to pull in GDR emails that arrived before Flow A existed, or while it was off. It's safe to re-run: GDRs already logged are only updated, never duplicated.
 
@@ -1034,7 +1087,7 @@ Run this whenever you want to pull in GDR emails that arrived before Flow A exis
 
 1. **+ Create → Instant cloud flow.** Name it `GDR catch-up`, choose **Manually trigger a flow**, and select **Create**.
 2. On the trigger, select **+ Add an input → Date**, and name it `Since date`.
-3. **Copy Flow A's settings steps** into this flow, at the top: `OS_Settings`, `Settings_pairs`, `Settings_map`, `Settings_StopWords`, `Settings_MinWordLength`, `Settings_DateWindowDays`, `VenueMap` and `VenueNotes`.
+3. **Copy Flow A's settings steps** into this flow, at the top: `OS_Settings`, `Settings_pairs`, `Settings_map`, `Settings_StopWords`, `Settings_MinWordLength`, `Settings_DateWindowDays`, `VenueMap`, `VenueNotes` and `FolderVenueCodes`. It picks up WDRs too: the search finds both, and `Request_type` tells them apart.
 4. Add **Initialize variable**: **Name** `Window_start`, **Type** `String`, **Value** **fx** `triggerBody()?['date']`. If your input is named differently, pick **Since date** from Dynamic content instead.
 5. Add **Do until** (Control).
    - **Condition:** **fx** `greaterOrEquals(variables('Window_start'), formatDateTime(utcNow(),'yyyy-MM-dd'))` **is equal to** **fx** `true`
@@ -1048,14 +1101,14 @@ Run this whenever you want to pull in GDR emails that arrived before Flow A exis
       - Leave **From** and **Subject Filter** empty. Outlook can't combine them with a search, so the search query does that filtering.
 
     ```
-    concat('from:noreply@formresponse.com AND subject:"GDR -" AND received>=', variables('Window_start'), ' AND received<', formatDateTime(addDays(variables('Window_start'),7),'yyyy-MM-dd'))
+    concat('from:noreply@formresponse.com AND (subject:"GDR -" OR subject:"WDR -") AND received>=', variables('Window_start'), ' AND received<', formatDateTime(addDays(variables('Window_start'),7),'yyyy-MM-dd'))
     ```
 
-    *What it does:* Searches one week of your inbox for Jotform GDR emails, starting at Window_start.
+    *What it does:* Searches one week of your inbox for Jotform GDR and WDR emails, starting at Window_start.
 
    2. Add **Apply to each** over **fx** `body('Emails_week')?['value']`, renamed `Each_email`. Leave **Concurrency** off, so the emails go one at a time. Inside it:
       1. Add a **Compose** named `Body`: **fx** `items('Each_email')?['body']`
-      2. Add a **Compose** named `Received`: **fx** `items('Each_email')?['receivedDateTime']`
+      2. Add a **Compose** named `Received`: **fx** `items('Each_email')?['receivedDateTime']`. Then a **Compose** named `Subject`: **fx** `items('Each_email')?['subject']`.
       3. **Paste the copied `GDR_core` Scope** here, under `Received`.
    3. **After Apply to each** (still inside Do until), add a **Condition**: **fx** `length(body('Emails_week')?['value'])` **is equal to** `25`.
       - In "True", **Send an email (V2)** to yourself: "That week had 25 or more GDR emails, so some may have been missed. Re-run from " + **fx** `variables('Window_start')` + " with a shorter window."
@@ -1148,6 +1201,9 @@ Results on that sample. The test used four open activities at Whitfords:
 | Step | Result |
 |---|---|
 | `Submission_ID` | `6012345678901234567` |
+| `Request_type` | `ERROR no output Subject` |
+| `Loaded_rewards` | `false` |
+| `Required_output` | *(empty)* |
 | `Venue_code` | `WBC` |
 | `Project_Title` | `Oyster Sundays & Bubbles` |
 | `Requester` | `Sam Taylor` |
@@ -1181,7 +1237,7 @@ Other cases tested:
 |---|---|---|
 | Flow A never runs | The sender or subject filter doesn't match | Check the sender is exactly `noreply@formresponse.com` and the subject starts `GDR -` |
 | Nothing happens for an email (the run shows step 13 "False") | No "Edit this submission" link was found | Add the **Edit Link** to Jotform's notification email (see "What you need before you start") |
-| "Get items" or "Create item" on Design Requests fails | The list or a column is missing | **Admin & Schema → Design Requests list (GDRs)**: create the list or add the missing columns |
+| "Get items" or "Create item" on Design Requests fails | The list or a column is missing | **Admin & Schema → Design Requests list (GDRs and WDRs)**: create the list or add the missing columns |
 | A Compose is blank | That field was empty, or its cell number differs | Check **View message source** for `id="value_…"`, and change the number in that formula |
 | No venue, and the description starts "⚠ Venue code '…' not recognised" | The code isn't in `VenueMap`, or it's a placeholder (RC, BV) | Add or fill in one line in `VenueMap` (step 7), and set the venue by hand this time |
 | Create item fails on Venue being required | The Venue column is set as required in SharePoint | In `VenueMap`, use `"All Venues"` instead of `""` for that code |
