@@ -461,7 +461,7 @@ The order follows the brief, adjusted for prerequisites. Priorities move earlier
 | PR | Scope | Depends on | Independently testable by |
 |---|---|---|---|
 | **0** | This document | — | Review |
-| **1. Foundations** | Fix C1 (`ptStatus` id clash). Create Hub User Prefs from Admin & Schema (after Kim's OK). Add every column in §4.8 to `SCHEMA_KNOWN_GAPS` and every new choice to `SCHEMA_CHOICE_ENSURE`. Add the shared `TASK_STATUS` normaliser and a `taskModel()` mapping helper for both lists, with no visible change. Add the `PROJECT_WORKSPACES` flag | — | Personal Task status survives a Photo Tagging visit. Layout syncs across two browsers. Admin & Schema lists the new columns. All existing screens are unchanged |
+| **1. Foundations** *(built on branch, 7 Dec 2026: Hub User Prefs card + lookup by name, §4.8 columns in Admin & Schema plus `IsTemplate` on Projects, status choices, `TASK_STATUS`/`normaliseTaskStatus`, `taskModel()`, `PROJECT_WORKSPACES` flag with a Kim-only preview; C1 fixed by renaming the Photo Tagging div to `ptTagStatus`)* | Fix C1 (`ptStatus` id clash). Create Hub User Prefs from Admin & Schema (after Kim's OK). Add every column in §4.8 to `SCHEMA_KNOWN_GAPS` and every new choice to `SCHEMA_CHOICE_ENSURE`. Add the shared `TASK_STATUS` normaliser and a `taskModel()` mapping helper for both lists, with no visible change. Add the `PROJECT_WORKSPACES` flag | — | Personal Task status survives a Photo Tagging visit. Layout syncs across two browsers. Admin & Schema lists the new columns. All existing screens are unchanged |
 | **2. Navigator and tabs** | Project library table, navigator, favourites, recent, open tabs, deep links, `landingPanel`. Projects gain workstream, kind, venue, department, members, rank and start date in the editor | 1 | Open, close and reopen tabs across a reload and on a second device. Search. Favourites |
 | **3. Project task list** | Grid with the default columns, add row, inline edit, Assignee and Status pickers, column chooser and layouts, save-state chips. Shared tasks with `ProjectId`, plus Kim's personal project tasks (lock icon). "Via activity" rows. Numeric priority (drag and type) | 2 | Create, edit and reorder tasks, then reload. The same task shows in My Work and Team Queues with the edit applied. A forced failure shows "Not saved · Retry" |
 | **4. Grid power** | Keyboard navigation, paste from Excel, multi-select and bulk edit, sort, filter, group and collapse | 3 | Paste 5 rows from Excel. Bulk-assign 3 rows. Group by assignee, then collapse a group |
@@ -623,6 +623,8 @@ Once PR 3 is live, PRs 1–9 become tasks in **Marlin OS Development**:
 ---
 
 ## 13. Decisions for Kim
+
+**Kim accepted D1–D6 as recommended on 7 Dec 2026.** D7 (Excel layout) received the same day.
 
 | # | Decision | Recommendation |
 |---|---|---|

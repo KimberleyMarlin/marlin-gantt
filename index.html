@@ -1975,6 +1975,7 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
       <div id="schemaChoiceChecks" style="margin-top:16px"></div>
       <div id="schemaStageCleanup" style="margin-top:16px"></div>
       <div id="schemaDesignRequests" style="margin-top:16px"></div>
+      <div id="schemaHubUserPrefs" style="margin-top:16px"></div>
       <div id="schemaOsSettings" style="margin-top:16px"></div>
       <div id="schemaBookletCheck" style="margin-top:16px"></div>
       <div class="card" style="margin-top:16px">
@@ -2867,13 +2868,77 @@ const LIST_IDS={
   comments:'4d41274c-6a2e-459c-8658-b5d4593aa175',
   // My Work Plan 1.5 — one row per user (Title=lower-case email), syncing the My Work board layout
   // (buckets/placement/order/Today's 3) across devices instead of leaving it in localStorage only.
-  // null until Kimberley creates "Hub User Prefs" via Schema Tools; everything using it falls back
-  // to localStorage-only (today's behaviour) while it's unset.
+  // Found by name at sign-in (resolveHubUserPrefsList) once Kimberley creates "Hub User Prefs" from
+  // Admin & Schema; everything using it falls back to localStorage-only while it's unset.
   hubUserPrefs:null,
   // Social Calendar — one row per planned post (Facebook / Instagram / Google). Created by hand in
   // SharePoint; columns are listed in docs/SOCIAL_CALENDAR.md. GUID supplied by Kimberley, 18 Nov 2026.
   socialPosts:'0e78c896-ee5b-4936-9e27-8081432370d4',
 };
+
+// ═══ Project workspaces — foundations (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md, PR 1) ═══
+// The project board is built behind this switch. Off for everyone until it's ready; Kimberley can
+// preview it in her own browser with setProjectWorkspacesPreview(true) in the console (Schema
+// access required). Nothing else in the OS reads these helpers yet, so they change no screen.
+const PROJECT_WORKSPACES=false;
+const PROJECT_WORKSPACES_PREVIEW_KEY='marlin.projectWorkspacesPreview';
+function projectWorkspacesOn(){
+  if(PROJECT_WORKSPACES)return true;
+  try{return typeof canAccessPanel==='function'&&canAccessPanel('schema')&&localStorage.getItem(PROJECT_WORKSPACES_PREVIEW_KEY)==='on';}catch(e){return false;}
+}
+function setProjectWorkspacesPreview(on){
+  try{on?localStorage.setItem(PROJECT_WORKSPACES_PREVIEW_KEY,'on'):localStorage.removeItem(PROJECT_WORKSPACES_PREVIEW_KEY);}catch(e){}
+  return projectWorkspacesOn();
+}
+// One status vocabulary for shared and personal tasks. Old spellings map onto it; anything
+// unrecognised is kept as typed (shown as-is) rather than silently rewritten.
+const TASK_STATUS=['Not Started','In Progress','Blocked','In Review','On Hold','Done','Cancelled'];
+const TASK_STATUS_ALIASES={'not started':'Not Started','to do':'Not Started','todo':'Not Started','new':'Not Started','open':'Not Started',
+  'in progress':'In Progress','doing':'In Progress','started':'In Progress','blocked':'Blocked','waiting':'Blocked',
+  'in review':'In Review','review':'In Review','on hold':'On Hold','paused':'On Hold',
+  'done':'Done','complete':'Done','completed':'Done','closed':'Done','cancelled':'Cancelled','canceled':'Cancelled'};
+function normaliseTaskStatus(value){
+  const raw=String(value??'').trim();
+  if(!raw)return'Not Started';
+  return TASK_STATUS_ALIASES[raw.toLowerCase()]||raw;
+}
+function taskIsClosed(status){const s=normaliseTaskStatus(status);return s==='Done'||s==='Cancelled';}
+function parseJsonField(value,fallback){
+  if(value==null||value==='')return fallback;
+  if(typeof value!=='string')return value;
+  try{return JSON.parse(value);}catch(e){return fallback;}
+}
+// "Dependant on" values: JSON array of {ref:'T:12'|'PT:4'|'P:3', required:true} links, or plain
+// typed notes {note:'Logo sign-off'} until they're linked. A bare string from SharePoint is kept as
+// one note so nothing typed by hand is lost.
+function parseDependsOn(value){
+  if(value==null||value==='')return[];
+  const parsed=parseJsonField(value,null);
+  if(Array.isArray(parsed))return parsed.filter(d=>d&&(d.ref||d.note));
+  return[{note:String(value)}];
+}
+// Maps a SharePoint list item from Tasks & Job Tickets ('shared') or My Tasks ('personal') to one
+// shape for the project board. Read-only: existing loaders keep their own mapping until PR 3.
+function taskModel(item,kind){
+  const f=item?.fields||{};
+  const num=v=>v===undefined||v===null||v===''?null:Number(v);
+  return{
+    id:String(item?.id??''),kind,ref:(kind==='personal'?'PT:':'T:')+String(item?.id??''),
+    item:f.Title||'',itemRef:f.ItemRef||'',action:f.NextAction||'',
+    status:normaliseTaskStatus(kind==='personal'?(f.Status||f.Progress):f.Status),
+    assignee:(typeof f.AssignedTo==='string'?f.AssignedTo:(f.AssignedTo?.email||f.AssignedTo?.EmailAddress||f.AssignedTo?.LookupValue||f.AssignedTo?.Title))||f.AssigneeName||'',
+    blocker:f.BlockedReason||f.Blocker||'',
+    owner:f.TaskOwner||'',approver:f.Approver||'',
+    contributors:String(f.Contributors||'').split(/[,;\n]/).map(x=>x.trim()).filter(Boolean),
+    priority:num(f.SortOrder),urgency:f.Priority||'',sequence:f.Sequence||'',
+    due:(f.DueDate||'').slice(0,10),start:(f.StartDate||'').slice(0,10),
+    projectId:num(f.ProjectId),parentId:num(f.ParentTaskId),
+    milestone:f.IsMilestone===true||f.IsMilestone==='Yes',
+    checklist:parseJsonField(f.Checklist,[]),dependsOn:parseDependsOn(f.DependsOn),
+    waitingOnType:f.WaitingOnType||'',waitingOn:f.WaitingOn||'',followUp:(f.FollowUpDate||'').slice(0,10),
+    venue:f.Venue||'',modified:item?.lastModifiedDateTime||''
+  };
+}
 
 // Canonical taxonomy lists — single source of truth for the Submit form, the Activity detail
 // popup editor, and bulk import validation, which previously each hardcoded their own
@@ -5536,6 +5601,7 @@ async function loadAll(){
   await loadKeyDates();
   await loadM365Users();
   await loadAllComments();
+  await resolveHubUserPrefsList();
   await loadHubUserPrefs();
   ACTIVITIES_LOADED_AT=new Date();
   if(!isPreviewMode)loadMetaSnapshot(true); // not awaited: activity pages show Meta totals once it lands
@@ -16839,13 +16905,52 @@ const SCHEMA_KNOWN_GAPS=[
   {listKey:'campaigns',name:'DesignJobCreated',displayName:'Design Job Created',type:'yesno',purpose:'Marks that approval has already created this activity\'s proposed work items, so re-approving never creates a second set. Already read by the Hub; this is the first time anything writes to it.'},
   {listKey:'campaigns',name:'WebStatus',displayName:'Web Status',type:'choice',choices:'Not Required, To Do, In Progress, Done',purpose:'Build Channels checklist — Didier’s web build status.'},
   {listKey:'campaigns',name:'LoadedStatus',displayName:'Loaded Status',type:'choice',choices:'Not Required, To Do, In Progress, Done',purpose:'Build Channels checklist — Amelia’s Loaded Rewards build status.'},
-  {listKey:'campaigns',name:'SocialStatus',displayName:'Social Status',type:'choice',choices:'Not Required, To Do, In Progress, Done',purpose:'Build Channels checklist — Marketing’s social build status.'}
+  {listKey:'campaigns',name:'SocialStatus',displayName:'Social Status',type:'choice',choices:'Not Required, To Do, In Progress, Done',purpose:'Build Channels checklist — Marketing’s social build status.'},
+  {listKey:'myTasks',name:'ProjectId',displayName:'Project Id',type:'number',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — links the task to its project.'},
+  {listKey:'myTasks',name:'ItemRef',displayName:'Item',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — the "Item" column: venue, asset, campaign or component.'},
+  {listKey:'myTasks',name:'NextAction',displayName:'Action',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — the "Action" column: the immediate next step.'},
+  {listKey:'myTasks',name:'SortOrder',displayName:'Sort Order',type:'number',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — numeric priority (1 = first) within a project.'},
+  {listKey:'myTasks',name:'Sequence',displayName:'Sequence',type:'choice',choices:'Now, Next, Later, Parked',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — Now / Next / Later / Parked horizon, same as personal tasks.'},
+  {listKey:'myTasks',name:'ParentTaskId',displayName:'Parent Task Id',type:'number',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — subtasks.'},
+  {listKey:'myTasks',name:'IsMilestone',displayName:'Is Milestone',type:'yesno',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — marks a milestone.'},
+  {listKey:'myTasks',name:'Checklist',displayName:'Checklist',type:'multitext',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — checklist items as JSON.'},
+  {listKey:'myTasks',name:'DependsOn',displayName:'Depends On',type:'multitext',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — the "Dependant on" column: prerequisite links (and typed notes) as JSON.'},
+  {listKey:'myTasks',name:'WaitingOnType',displayName:'Waiting On Type',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — Person, Approval, Information, Resources, Access or Integration.'},
+  {listKey:'myTasks',name:'WaitingOn',displayName:'Waiting On',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — who or what the task is waiting on (email or name).'},
+  {listKey:'myTasks',name:'FollowUpDate',displayName:'Follow Up Date',type:'date',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — when to chase a wait.'},
+  {listKey:'myTasks',name:'TaskOwner',displayName:'Task Owner',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — accountable owner (email).'},
+  {listKey:'myTasks',name:'Approver',displayName:'Approver',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — approver (email).'},
+  {listKey:'myTasks',name:'Contributors',displayName:'Contributors',type:'multitext',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — contributor emails.'},
+  {listKey:'myTasks',name:'StartDate',displayName:'Start Date',type:'date',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — start date for the Gantt view.'},
+  {listKey:'personalTasks',name:'ItemRef',displayName:'Item',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — the "Item" column: venue, asset, campaign or component.'},
+  {listKey:'personalTasks',name:'NextAction',displayName:'Action',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — the "Action" column: the immediate next step.'},
+  {listKey:'personalTasks',name:'IsMilestone',displayName:'Is Milestone',type:'yesno',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — marks a milestone.'},
+  {listKey:'personalTasks',name:'Checklist',displayName:'Checklist',type:'multitext',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — checklist items as JSON.'},
+  {listKey:'personalTasks',name:'DependsOn',displayName:'Depends On',type:'multitext',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — the "Dependant on" column: prerequisite links (and typed notes) as JSON.'},
+  {listKey:'personalTasks',name:'WaitingOnType',displayName:'Waiting On Type',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — Person, Approval, Information, Resources, Access or Integration.'},
+  {listKey:'personalTasks',name:'WaitingOn',displayName:'Waiting On',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — who or what the task is waiting on (email or name).'},
+  {listKey:'personalTasks',name:'FollowUpDate',displayName:'Follow Up Date',type:'date',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — when to chase a wait.'},
+  {listKey:'personalTasks',name:'StartDate',displayName:'Start Date',type:'date',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — start date for the Gantt view.'},
+  {listKey:'projects',name:'Workstream',displayName:'Workstream',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — groups projects in the library and navigator.'},
+  {listKey:'projects',name:'ProjectKind',displayName:'Project Kind',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — kind of project (campaign, website, platform, admin …).'},
+  {listKey:'projects',name:'Venue',displayName:'Venue',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — venue the project is for (text, so a new venue never breaks saves).'},
+  {listKey:'projects',name:'Department',displayName:'Department',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — owning department.'},
+  {listKey:'projects',name:'Members',displayName:'Members',type:'multitext',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — member emails.'},
+  {listKey:'projects',name:'OwnerEmail',displayName:'Owner Email',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — accountable owner (email).'},
+  {listKey:'projects',name:'ProjectRank',displayName:'Project Rank',type:'number',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — order of the project tabs and library.'},
+  {listKey:'projects',name:'StartDate',displayName:'Start Date',type:'date',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — project start date.'},
+  {listKey:'projects',name:'CompletionCriteria',displayName:'Completion Criteria',type:'multitext',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — what "done" means for the project.'},
+  {listKey:'projects',name:'IsTemplate',displayName:'Is Template',type:'yesno',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — marks a project used as a template (the workbook\'s TEMPLATE sheet).'},
+  {listKey:'comments',name:'ItemKey',displayName:'Item Key',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — task:<id>, ptask:<id> or project:<id>, so tasks and projects can have comments.'},
+  {listKey:'comments',name:'EntryType',displayName:'Entry Type',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — Comment, Action or System (action-log entries).'}
 ];
 // Existing Choice columns that need specific values present, as opposed to SCHEMA_KNOWN_GAPS above
 // (which only ever creates a column that doesn't exist yet). Additive only — never removes a
 // choice a column already has, only adds what's missing from requiredChoices.
 const SCHEMA_CHOICE_ENSURE=[
-  {listKey:'personalTasks',name:'Status',displayName:'Status',requiredChoices:['Not Started','In Progress','Blocked','Done','Converted'],purpose:'My Work Plan 1.4 — personal tasks need In Progress/Blocked so they can land in the "Needs a decision" bucket, same as shared tasks.'}
+  {listKey:'personalTasks',name:'Status',displayName:'Status',requiredChoices:['Not Started','In Progress','Blocked','Done','Converted','In Review','On Hold','Cancelled'],purpose:'My Work Plan 1.4 — personal tasks need In Progress/Blocked so they can land in the "Needs a decision" bucket, same as shared tasks.'},
+  {listKey:'myTasks',name:'Status',displayName:'Status',requiredChoices:['In Review','On Hold','Cancelled'],purpose:'Project workspaces — extra task statuses. Additive: existing values are kept.'},
+  {listKey:'projects',name:'Status',displayName:'Status',requiredChoices:['Cancelled'],purpose:'Project workspaces — lets a project be closed without marking it Done.'}
 ];
 let SCHEMA_TOOL_COLUMNS={};
 let _schemaShowReadyColumns=false; // ready (already-created) rows stay collapsed by default — only "Missing" needs attention
@@ -17057,6 +17162,7 @@ async function renderSchemaTools(forceRefresh){
     await renderSchemaChoiceChecks(token);
     renderStageCleanup();
     renderDesignRequestsSetup();
+    renderHubUserPrefsSetup();
     renderOsSettingsSetup();
     renderBookletCheckSetup();
   }catch(e){
@@ -17203,6 +17309,64 @@ async function resolveListIdByName(name,token){
     next=data['@odata.nextLink']||'';
   }
   return'';
+}
+// ═══ Hub User Prefs list ═══
+// One row per person (Title = lower-case email; PrefsJson; UpdatedAt) so My Work layout, project
+// tabs, favourites and grid layouts follow a person across devices. Found by name at sign-in, like
+// Design Requests and OS Settings, so no GUID needs pasting into LIST_IDS. Holds layout only, never
+// shared data; everyone with Hub access can read the rows, which is fine for layout settings.
+const HUB_PREFS_LIST_NAME='Hub User Prefs';
+const HUB_PREFS_COLUMNS=[
+  {name:'PrefsJson',displayName:'Prefs JSON',text:{allowMultipleLines:true}},
+  {name:'UpdatedAt',displayName:'Updated At',text:{}},
+];
+async function resolveHubUserPrefsList(){
+  if(LIST_IDS.hubUserPrefs||!isAuthed||isPreviewMode)return LIST_IDS.hubUserPrefs;
+  try{LIST_IDS.hubUserPrefs=await resolveListIdByName(HUB_PREFS_LIST_NAME,await getToken())||null;}
+  catch(e){console.warn('Hub User Prefs list lookup failed:',e);}
+  return LIST_IDS.hubUserPrefs;
+}
+async function renderHubUserPrefsSetup(){
+  const el=document.getElementById('schemaHubUserPrefs');if(!el)return;
+  let missing=[],err='';
+  try{
+    await resolveHubUserPrefsList();
+    if(LIST_IDS.hubUserPrefs){
+      const cols=await fetchListColumnsRaw(LIST_IDS.hubUserPrefs,await getToken());
+      missing=HUB_PREFS_COLUMNS.filter(d=>!cols.some(c=>c.name===d.name));
+    }
+  }catch(e){err=e.message;}
+  el.innerHTML=`<div class="card"><div class="card-h"><span class="card-title">Hub User Prefs list (layouts follow you across devices)</span></div><div class="card-body" style="padding:14px 16px">
+    <div class="u-meta" style="margin-bottom:8px">One row per person: My Work layout, open project tabs, favourites and grid layouts. Layout only, never shared work data.</div>
+    ${err?`<div class="form-msg err">${escapeAttr(err)}</div>`
+      :!LIST_IDS.hubUserPrefs?`<div style="font-size:13px;margin-bottom:10px">The <strong>Hub User Prefs</strong> list doesn't exist yet. Until it does, layouts are saved in this browser only.</div><button class="btn btn-p" onclick="createHubUserPrefsList(this)">Create the Hub User Prefs list</button>`
+      :missing.length?`<div style="font-size:13px;margin-bottom:10px">The list exists, but ${missing.map(c=>escapeAttr(c.displayName)).join(', ')} ${missing.length===1?'is':'are'} missing.</div><button class="btn btn-p" onclick="createHubUserPrefsList(this)">Add the missing columns</button>`
+      :`<div style="font-size:13px">✓ Ready. Layouts now sync across devices.</div>`}
+    <div id="hubUserPrefsMsg" class="form-msg"></div></div></div>`;
+}
+async function createHubUserPrefsList(btn){
+  if(!canAccessPanel('schema'))return;
+  if(!LIST_IDS.hubUserPrefs&&!confirm(`Create the SharePoint list "${HUB_PREFS_LIST_NAME}" with columns ${HUB_PREFS_COLUMNS.map(c=>c.displayName).join(' and ')}?\n\nIt holds one row per person with their layout settings only.`))return;
+  btn.disabled=true;btn.textContent='Working…';
+  const failures=[];
+  try{
+    const token=await getToken(true);
+    if(!LIST_IDS.hubUserPrefs){
+      const res=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({displayName:HUB_PREFS_LIST_NAME,list:{template:'genericList'}})});
+      if(!res.ok)throw new Error('Could not create the list: HTTP '+res.status+' '+(await res.text()).substring(0,200));
+      LIST_IDS.hubUserPrefs=(await res.json()).id;
+    }
+    const cols=(await fetchListColumnsRaw(LIST_IDS.hubUserPrefs,token)).map(c=>c.name);
+    for(const def of HUB_PREFS_COLUMNS){
+      if(cols.includes(def.name))continue;
+      const r=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${LIST_IDS.hubUserPrefs}/columns`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(def)});
+      if(!r.ok)failures.push(`${def.displayName}: HTTP ${r.status}`);
+    }
+  }catch(e){failures.push(e.message);}
+  if(!failures.length){_hubPrefsLoaded=false;await loadHubUserPrefs();}
+  await renderHubUserPrefsSetup();
+  const m=document.getElementById('hubUserPrefsMsg');
+  if(m){m.textContent=failures.length?`Some steps failed: ${failures.join(' · ')}`:'✓ Hub User Prefs list ready.';m.className=failures.length?'form-msg err':'form-msg ok';}
 }
 async function renderOsSettingsSetup(){
   const el=document.getElementById('schemaOsSettings');if(!el)return;
