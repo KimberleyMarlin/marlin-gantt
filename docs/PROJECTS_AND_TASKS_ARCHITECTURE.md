@@ -359,7 +359,12 @@ Text and number types are used wherever a Choice would make saves fail when a ne
 - **The header is one line:** project name, owner, project priority, progress (e.g. "12/20 · 3 blocked · 2 waiting"), ★, and an overflow menu (edit, members, archive).
 
 **Grid (the default view)**
-- **Default columns:** What · Item · Action · Priority · Assignee · Status.
+- **Default columns (match Kim's Excel workbook, received 7 Dec 2026):** Item · Dependant on · Action · Assignee · Priority · Due Date, then Status.
+  - **Item** is the row's main text (stored in `Title`). The separate "What"/`ItemRef` split becomes optional: off by default, and available from the column chooser.
+  - **Dependant on** shows the `DependsOn` links as chips. It can be filled from the start (typed text is kept as a note until it's linked to a real task), so it ships in PR 3 as display and text. The cross-project picker and readiness still come in PR 6.
+- **Flipping through projects like workbook sheets:** a tab strip of open projects, in the order Kim sets, with ‹ › arrows and a "…" overflow menu, and **+** to add a project.
+  - Seed tabs from Kim's sheets: Google reviews Platform, Image Tagging, Facebook, Hotel Darwin Website, TikTok, WBC, Market City Tavern, Ravenswood (and the rest of the workbook).
+  - **TEMPLATE** becomes "New project from template": it copies a template's starter rows and columns into the new project.
 - **Optional columns:** Due, Start, Now/Next/Later, Task owner, Contributors, Approver, Venue, Department, Waiting on, Dependencies, Unlocks, Blocker reason, Checklist (2/6), Urgency, Notes, Resources, Last updated, Readiness.
 - **Column chooser:** show, hide, drag to reorder, drag edges to resize. Saved per person per project, with a personal default.
 - **Editing:**
@@ -627,4 +632,4 @@ Once PR 3 is live, PRs 1–9 become tasks in **Marlin OS Development**:
 | D4 | **Create Hub User Prefs** (one settings list, already designed and coded) **and add the columns in §4.8** from Admin & Schema | **Yes**: needed for tabs, favourites and layouts to follow you across devices |
 | D5 | **Who sees the project library.** Today, roles allowed Projects (head office). Venue staff would see their assigned tasks in My Work, but not the library | **Keep as is** for the first release |
 | D6 | **Unowned activities** currently show in everyone's My Work (C7). Move them to an Unassigned bucket for admin/management only | **Yes**, in PR 7 |
-| D7 | **Reference screenshots** (Excel and ClickUp) weren't received by this session | Re-attach them before PR 3 so the grid matches what you have in mind |
+| D7 | **Reference screenshots.** Excel received 7 Dec 2026: one sheet per project, columns Item · Dependant on · Action · Assignee · Priority · Due Date, plus a TEMPLATE sheet. The grid and tabs above follow it. ClickUp screenshot not received (optional) | **Done** (Excel) |
