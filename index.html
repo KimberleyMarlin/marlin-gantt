@@ -934,6 +934,7 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
     <button class="sb-item" data-p="budget" onclick="nav(this)"><span class="ico">◈</span>Finance</button>
     <button class="sb-item" data-p="operations" onclick="nav(this)"><span class="ico">⌘</span>Oversight</button>
     <button class="sb-item" data-p="schema" onclick="nav(this)"><span class="ico">⌗</span>Admin &amp; Schema</button>
+    <button class="sb-item" data-p="features" onclick="nav(this)"><span class="ico">◐</span>Feature Switches</button>
     <button class="sb-item" data-p="appearance" onclick="nav(this)"><span class="ico">◑</span>Appearance</button>
   </div>
   <div class="sb-submit-wrap">
@@ -2027,6 +2028,13 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
   </div>
 
   <!-- APPEARANCE -->
+  <div class="panel" id="p-features">
+    <div class="ph">
+      <div><div class="ph-eye">Kimberley Only</div><div class="ph-title">Feature <em>Switches</em></div><div class="ph-sub">New features arrive switched on for you and hidden from everyone else. Turn one on here for named people, a whole role, or everyone.</div></div>
+      <div class="ph-right"><button class="tb-btn" onclick="renderFeatureSwitches(true)">↻ Refresh</button></div>
+    </div>
+    <div class="ca"><div id="featureSwitchesBody"></div></div>
+  </div>
   <div class="panel" id="p-appearance">
     <div class="ph">
       <div><div class="ph-eye">Kimberley Only</div><div class="ph-title"><em>Appearance</em></div><div class="ph-sub">Pick brand colours for parts of the Hub's look. Choices come from the Marlin Hospitality palette, save to this browser and apply straight away. Reset any one to its default at any time.</div></div>
@@ -2877,19 +2885,43 @@ const LIST_IDS={
 };
 
 // ═══ Project workspaces — foundations (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md, PR 1) ═══
-// The project board is built behind this switch. Off for everyone until it's ready; Kimberley can
-// preview it in her own browser with setProjectWorkspacesPreview(true) in the console (Schema
-// access required). Nothing else in the OS reads these helpers yet, so they change no screen.
-const PROJECT_WORKSPACES=false;
-const PROJECT_WORKSPACES_PREVIEW_KEY='marlin.projectWorkspacesPreview';
-function projectWorkspacesOn(){
-  if(PROJECT_WORKSPACES)return true;
-  try{return typeof canAccessPanel==='function'&&canAccessPanel('schema')&&localStorage.getItem(PROJECT_WORKSPACES_PREVIEW_KEY)==='on';}catch(e){return false;}
+// The project board is built behind the 'projectWorkspaces' feature switch (see FEATURES below).
+function projectWorkspacesOn(){return featureOn('projectWorkspaces');}
+
+// ═══ Feature switches ═══
+// House rule (CLAUDE.md, docs/FEATURE_SWITCHES.md): every new user-facing feature is registered
+// here and wrapped in featureOn('<key>'). Kimberley (admin) always sees every feature; everyone
+// else sees it only once she turns it on in Feature Switches, for named people, roles or everyone.
+// Settings live in the shared OS Settings list as rows "Feature_<key>" with Value JSON
+// {"everyone":false,"roles":[],"users":[]}. This controls what appears, not who may read data:
+// SharePoint permissions still protect the data itself.
+const FEATURES=[
+  {key:'projectWorkspaces',label:'Project board',description:'Projects as tabs you flip through like workbook sheets, each with Item · Dependant on · Action · Assignee · Priority · Due Date.'},
+];
+const FEATURE_ROLES=['management','design','ops','venue','general'];
+let FEATURE_SWITCHES={};          // key -> {everyone,roles,users}
+let FEATURE_SWITCH_ROWS={};       // key -> OS Settings item id
+let FEATURE_SWITCHES_LOADED=false;
+function featureSetting(key){
+  const v=FEATURE_SWITCHES[key]||{};
+  return{everyone:!!v.everyone,roles:Array.isArray(v.roles)?v.roles:[],users:Array.isArray(v.users)?v.users.map(u=>String(u).toLowerCase()):[]};
 }
-function setProjectWorkspacesPreview(on){
-  try{on?localStorage.setItem(PROJECT_WORKSPACES_PREVIEW_KEY,'on'):localStorage.removeItem(PROJECT_WORKSPACES_PREVIEW_KEY);}catch(e){}
-  return projectWorkspacesOn();
+function featureOn(key){
+  if(typeof isPreviewMode!=='undefined'&&isPreviewMode)return true;
+  if(typeof currentRole!=='undefined'&&currentRole==='admin')return true;
+  const v=featureSetting(key);
+  if(v.everyone)return true;
+  if(typeof currentRole!=='undefined'&&v.roles.includes(currentRole))return true;
+  const email=String(typeof currentUserEmail!=='undefined'?currentUserEmail||'':'').toLowerCase();
+  return !!email&&v.users.includes(email);
 }
+function featureAudience(key){
+  const v=featureSetting(key);
+  if(v.everyone)return'Everyone';
+  const parts=[...v.roles.map(r=>r[0].toUpperCase()+r.slice(1)+' role'),...v.users.map(u=>u.split('@')[0])];
+  return parts.length?'You + '+parts.join(', '):'Only you';
+}
+
 // One status vocabulary for shared and personal tasks. Old spellings map onto it; anything
 // unrecognised is kept as typed (shown as-is) rather than silently rewritten.
 const TASK_STATUS=['Not Started','In Progress','Blocked','In Review','On Hold','Done','Cancelled'];
@@ -3442,6 +3474,7 @@ function applyRoleUI(){
     const schemaBtn=document.querySelector('.sb-item[data-p="schema"]');
     if(schemaBtn)schemaBtn.style.display='none';
   }
+  if(!canAccessPanel('features'))document.querySelector('.sb-item[data-p="features"]')?.style.setProperty('display','none');
   // Hide approve buttons for non-approvers
   if(!config.canApprove){
     document.querySelectorAll('[id^="approveBtn-"]').forEach(b=>b.style.display='none');
@@ -5603,6 +5636,7 @@ async function loadAll(){
   await loadAllComments();
   await resolveHubUserPrefsList();
   await loadHubUserPrefs();
+  await loadFeatureSwitches();
   ACTIVITIES_LOADED_AT=new Date();
   if(!isPreviewMode)loadMetaSnapshot(true); // not awaited: activity pages show Meta totals once it lands
   SPONSORSHIPS=[...STATIC_SPONSORSHIPS];
@@ -7000,7 +7034,7 @@ function populateAssignDropdowns(){
 }
 
 // ═══════════════════════════════════════
-const PANEL_TITLES={overview:'Dashboard <em>Overview</em>',gantt:'Event <em>Schedule</em>',crossvenue:'Cross-Venue <em>Overview</em>',pipeline:'Campaign <em>Pipeline</em>',calendar:'Activity <em>Calendar</em>',campaigns:'Activity <em>Overview</em>',activitydetail:'Activity <em>Detail</em>',artwork:'<em>Artwork</em>',mywork:'My <em>Work</em>',loaded:'Loaded <em>Rewards</em>',crm:'Mailing <em>CRM</em>',ticketing:'Ticketing <em>Dashboard</em>',design:'Team <em>Queues</em>',workload:'Team <em>Workload</em>',social:'Social <em>Calendar</em>',budget:'Finance',mktreport:'Marketing <em>Report</em>',venues:'Venue <em>Overview</em>',sponsorships:'Sponsorships <em>&amp; Agreements</em>',specials:'Specials <em>&amp; Offers</em>',mytasks:'Shared <em>Work Setup</em>',personaltasks:'Personal <em>Tasks</em>',schema:'Admin &amp; <em>Schema</em>',appearance:'<em>Appearance</em>',operations:'<em>Oversight</em>',projects:'<em>Projects</em>',approvals:'<em>Submissions</em>',inbox:'Your <em>Inbox</em>',notifications:'Notifications',submit:'Submit <em>something</em>',venuemonth:'Venue <em>Monthly</em>',ideas:'Activation <em>Library</em>',drivesearch:'Drive <em>Search</em>',phototagging:'Photo <em>Tagging</em>'};
+const PANEL_TITLES={overview:'Dashboard <em>Overview</em>',gantt:'Event <em>Schedule</em>',crossvenue:'Cross-Venue <em>Overview</em>',pipeline:'Campaign <em>Pipeline</em>',calendar:'Activity <em>Calendar</em>',campaigns:'Activity <em>Overview</em>',activitydetail:'Activity <em>Detail</em>',artwork:'<em>Artwork</em>',mywork:'My <em>Work</em>',loaded:'Loaded <em>Rewards</em>',crm:'Mailing <em>CRM</em>',ticketing:'Ticketing <em>Dashboard</em>',design:'Team <em>Queues</em>',workload:'Team <em>Workload</em>',social:'Social <em>Calendar</em>',budget:'Finance',mktreport:'Marketing <em>Report</em>',venues:'Venue <em>Overview</em>',sponsorships:'Sponsorships <em>&amp; Agreements</em>',specials:'Specials <em>&amp; Offers</em>',mytasks:'Shared <em>Work Setup</em>',personaltasks:'Personal <em>Tasks</em>',schema:'Admin &amp; <em>Schema</em>',appearance:'<em>Appearance</em>',features:'Feature <em>Switches</em>',operations:'<em>Oversight</em>',projects:'<em>Projects</em>',approvals:'<em>Submissions</em>',inbox:'Your <em>Inbox</em>',notifications:'Notifications',submit:'Submit <em>something</em>',venuemonth:'Venue <em>Monthly</em>',ideas:'Activation <em>Library</em>',drivesearch:'Drive <em>Search</em>',phototagging:'Photo <em>Tagging</em>'};
 
 function nav(btn){
   if(!isAuthed){signIn();return;}
@@ -7024,7 +7058,7 @@ function canAccessPrivatePersonalTasks(){
 }
 function canAccessPanel(id){
   if(id==='personaltasks')return canAccessPrivatePersonalTasks();
-  if(id==='schema'||id==='appearance')return isPreviewMode||currentRole==='admin';
+  if(id==='schema'||id==='appearance'||id==='features')return isPreviewMode||currentRole==='admin';
   if(id==='crm')return canAccessMailing();
   return !rolePermissions().hidePanels.includes(id);
 }
@@ -7056,7 +7090,7 @@ function showPanel(id){
   if(id!=='calendar'){Object.values(SCHEDULE_SUBPANELS).forEach(pid=>{const sp=document.getElementById(pid);if(sp)sp.style.display='none';});}
   // Activities consolidation: Pipeline is a sub-view of 'campaigns' now — hide it when navigating elsewhere.
   if(id!=='campaigns'){const pipePanel=document.getElementById('p-pipeline');if(pipePanel)pipePanel.style.display='none';}
-  const map={mktreport:renderMarketingReport,overview:renderOverview,gantt:renderGantt,crossvenue:renderCrossVenue,pipeline:renderPipeline,calendar:initScheduleView,campaigns:initActivitiesView,artwork:renderArtwork,mywork:renderMyWork,loaded:renderLoaded,crm:renderCRM,ticketing:renderTicketing,design:renderDesign,workload:renderWorkload,social:renderSocial,budget:renderBudget,venues:renderVenues,sponsorships:renderSponsorships,specials:renderSpecials,mytasks:renderMyTasks,personaltasks:renderPersonalTasks,schema:renderSchemaTools,appearance:renderAppearanceSettings,operations:renderOperationsMap,projects:renderProjects,approvals:renderApprovals,notifications:renderNotifications,inbox:renderInbox,venuemonth:renderVenueMonth,ideas:renderIdeas,submit:()=>{},drivesearch:renderDriveSearch,phototagging:renderPhotoTagging};
+  const map={mktreport:renderMarketingReport,overview:renderOverview,gantt:renderGantt,crossvenue:renderCrossVenue,pipeline:renderPipeline,calendar:initScheduleView,campaigns:initActivitiesView,artwork:renderArtwork,mywork:renderMyWork,loaded:renderLoaded,crm:renderCRM,ticketing:renderTicketing,design:renderDesign,workload:renderWorkload,social:renderSocial,budget:renderBudget,venues:renderVenues,sponsorships:renderSponsorships,specials:renderSpecials,mytasks:renderMyTasks,personaltasks:renderPersonalTasks,schema:renderSchemaTools,appearance:renderAppearanceSettings,features:renderFeatureSwitches,operations:renderOperationsMap,projects:renderProjects,approvals:renderApprovals,notifications:renderNotifications,inbox:renderInbox,venuemonth:renderVenueMonth,ideas:renderIdeas,submit:()=>{},drivesearch:renderDriveSearch,phototagging:renderPhotoTagging};
   if(map[id])map[id]();
   // Bulletproof: force the content area to have real height regardless of CSS cascade.
   // Skip this for 'campaigns' while its Pipeline sub-view is showing — that block just hid the
@@ -17367,6 +17401,77 @@ async function createHubUserPrefsList(btn){
   await renderHubUserPrefsSetup();
   const m=document.getElementById('hubUserPrefsMsg');
   if(m){m.textContent=failures.length?`Some steps failed: ${failures.join(' · ')}`:'✓ Hub User Prefs list ready.';m.className=failures.length?'form-msg err':'form-msg ok';}
+}
+async function loadFeatureSwitches(force){
+  if(FEATURE_SWITCHES_LOADED&&!force)return;
+  FEATURE_SWITCHES_LOADED=true;
+  if(!isAuthed||isPreviewMode)return;
+  try{
+    const token=await getToken();
+    OS_SETTINGS_LIST_ID=OS_SETTINGS_LIST_ID||await resolveListIdByName(OS_SETTINGS_LIST_NAME,token);
+    if(!OS_SETTINGS_LIST_ID)return;
+    const rows=await fetchGraphItems(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${OS_SETTINGS_LIST_ID}/items?expand=fields&$top=200`,token);
+    const next={},ids={};
+    for(const r of rows){
+      const t=String(r.fields?.Title||'');if(!t.startsWith('Feature_'))continue;
+      const key=t.slice(8);ids[key]=r.id;
+      try{next[key]=JSON.parse(r.fields?.Value||'{}')||{};}catch(e){next[key]={};}
+    }
+    FEATURE_SWITCHES=next;FEATURE_SWITCH_ROWS=ids;
+  }catch(e){console.warn('Could not load feature switches (new features stay hidden for non-admins):',e);}
+}
+function featurePeopleOptions(){
+  const seen=new Map();
+  (typeof M365_USERS!=='undefined'?M365_USERS:[]).forEach(u=>{const e=String(u.email||u.mail||'').toLowerCase();if(e)seen.set(e,u.name||u.displayName||e);});
+  AUTHORISED_TEAM.forEach(m=>{const e=m.emailAliases[0];if(!seen.has(e))seen.set(e,m.name);});
+  Object.keys(ROLE_MAP).filter(k=>k.includes('@')).forEach(e=>{if(!seen.has(e))seen.set(e,e.split('@')[0]);});
+  return[...seen.entries()].filter(([e])=>!(ROLE_MAP[e]?.role==='admin')).sort((a,b)=>a[1].localeCompare(b[1]));
+}
+async function renderFeatureSwitches(force){
+  const el=document.getElementById('featureSwitchesBody');if(!el)return;
+  if(!canAccessPanel('features')){el.innerHTML='';return;}
+  if(force)await loadFeatureSwitches(true);else await loadFeatureSwitches();
+  if(!OS_SETTINGS_LIST_ID&&!isPreviewMode){
+    el.innerHTML=`<div class="card"><div class="card-body" style="padding:16px;font-size:13px">Feature switches are stored in the <strong>OS Settings</strong> list, which doesn't exist yet. Create it from <a href="#" onclick="navTo('schema');return false">Admin &amp; Schema</a> → OS Settings, then come back here.</div></div>`;
+    return;
+  }
+  const people=featurePeopleOptions();
+  el.innerHTML=FEATURES.map(f=>{
+    const v=featureSetting(f.key);
+    return`<div class="card" style="margin-bottom:14px"><div class="card-h"><span class="card-title">${escapeAttr(f.label)}</span><span class="u-meta">Visible to: <strong>${escapeAttr(featureAudience(f.key))}</strong></span></div>
+    <div class="card-body" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px">
+      <div class="u-meta">${escapeAttr(f.description)}</div>
+      <label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="fs_${f.key}_everyone" ${v.everyone?'checked':''}> Everyone</label>
+      <div><div class="form-label" style="margin-bottom:4px">Roles</div><div style="display:flex;flex-wrap:wrap;gap:10px">${FEATURE_ROLES.map(r=>`<label style="display:flex;gap:5px;align-items:center;font-size:12px"><input type="checkbox" data-fs-role="${f.key}" value="${r}" ${v.roles.includes(r)?'checked':''}> ${r[0].toUpperCase()+r.slice(1)}</label>`).join('')}</div></div>
+      <div><div class="form-label" style="margin-bottom:4px">People</div><div style="display:flex;flex-wrap:wrap;gap:6px 14px;max-height:220px;overflow:auto">${people.map(([e,n])=>`<label style="display:flex;gap:5px;align-items:center;font-size:12px" title="${escapeAttr(e)}"><input type="checkbox" data-fs-user="${f.key}" value="${escapeAttr(e)}" ${v.users.includes(e)?'checked':''}> ${escapeAttr(n)}</label>`).join('')}</div></div>
+      <div style="display:flex;gap:10px;align-items:center"><button class="btn btn-p" onclick="saveFeatureSwitch('${f.key}',this)">Save</button><span id="fs_${f.key}_msg" class="form-msg"></span></div>
+    </div></div>`;
+  }).join('')+`<div class="u-meta">You always see every feature. Changes apply the next time each person opens or refreshes the OS.</div>`;
+}
+async function saveFeatureSwitch(key,btn){
+  if(!canAccessPanel('features'))return;
+  const msg=document.getElementById(`fs_${key}_msg`);
+  const value={
+    everyone:!!document.getElementById(`fs_${key}_everyone`)?.checked,
+    roles:[...document.querySelectorAll(`[data-fs-role="${key}"]:checked`)].map(i=>i.value),
+    users:[...document.querySelectorAll(`[data-fs-user="${key}"]:checked`)].map(i=>i.value.toLowerCase())
+  };
+  if(isPreviewMode){FEATURE_SWITCHES[key]=value;if(msg){msg.textContent='Saved (preview only).';msg.className='form-msg ok';}return;}
+  btn.disabled=true;
+  try{
+    const token=await getToken(true);
+    const fields={Title:'Feature_'+key,Value:JSON.stringify(value),Notes:'Feature switch, managed from the OS Feature Switches page. Kimberley always sees the feature.'};
+    const base=`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${OS_SETTINGS_LIST_ID}/items`;
+    const res=FEATURE_SWITCH_ROWS[key]
+      ?await fetch(`${base}/${FEATURE_SWITCH_ROWS[key]}/fields`,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(fields)})
+      :await fetch(base,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({fields})});
+    if(!res.ok)throw new Error('HTTP '+res.status+': '+(await res.text()).substring(0,200));
+    if(!FEATURE_SWITCH_ROWS[key])FEATURE_SWITCH_ROWS[key]=(await res.json()).id;
+    FEATURE_SWITCHES[key]=value;
+    await renderFeatureSwitches();
+    const m=document.getElementById(`fs_${key}_msg`);if(m){m.textContent='✓ Saved. Visible to: '+featureAudience(key);m.className='form-msg ok';}
+  }catch(e){if(msg){msg.textContent='Could not save: '+e.message;msg.className='form-msg err';}}
+  finally{btn.disabled=false;}
 }
 async function renderOsSettingsSetup(){
   const el=document.getElementById('schemaOsSettings');if(!el)return;
