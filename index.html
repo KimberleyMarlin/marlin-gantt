@@ -1975,6 +1975,7 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
       <div id="schemaChoiceChecks" style="margin-top:16px"></div>
       <div id="schemaStageCleanup" style="margin-top:16px"></div>
       <div id="schemaDesignRequests" style="margin-top:16px"></div>
+      <div id="schemaHubUserPrefs" style="margin-top:16px"></div>
       <div id="schemaOsSettings" style="margin-top:16px"></div>
       <div id="schemaBookletCheck" style="margin-top:16px"></div>
       <div class="card" style="margin-top:16px">
@@ -2108,9 +2109,9 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
 
   <!-- PHOTO TAGGING -->
   <div class="panel" id="p-phototagging">
-    <div class="ph"><div><div class="ph-eye">Digital Media library</div><div class="ph-title">Photo <em>Tagging</em></div><div class="ph-sub">Browse the digital media library and search existing tags. Generating tags will be enabled after a protected Vision backend is connected.</div></div></div>
+    <div class="ph"><div><div class="ph-eye">Digital Media library</div><div class="ph-title">Photo <em>Tagging</em></div><div class="ph-sub">Browse the Digital Media library, search every tag, and AI-tag photos with Claude through Marlin's protected Azure photo tagger.</div></div></div>
     <div class="ca">
-      <div id="ptNotConfigured" style="display:none;background:var(--gold-bg);border:1px solid #dccea5;border-radius:var(--r);padding:11px 13px;margin-bottom:12px;font-size:12px;color:var(--text2);line-height:1.5"><strong>Photo Tagging is paused.</strong> A protected server-side Vision connection is required. Do not paste a Google Cloud key or secret into this public app.</div>
+      <div id="ptNotConfigured" style="display:none;background:var(--gold-bg);border:1px solid #dccea5;border-radius:var(--r);padding:11px 13px;margin-bottom:12px;font-size:12px;color:var(--text2);line-height:1.5"><strong>AI tagging is off.</strong> Browsing, search and manual tag edits still work. AI tagging switches on once the Azure photo tagger's address is set in PHOTO_TAGGING_BACKEND_URL (see azure/photo-tagger/README.md). Never paste an API key into this public app.</div>
       <div id="ptWrap" style="display:none">
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
           <input class="form-input" id="ptSearchInput" type="search" placeholder="Search every tagged photo (e.g. “beer”)…" style="flex:1;min-width:220px" onkeydown="if(event.key==='Enter')ptSearch()">
@@ -2121,8 +2122,8 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
         <div id="ptBreadcrumb" style="font-size:12px;color:var(--text3);margin-bottom:10px"></div>
         <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
           <button class="btn btn-s" id="ptTagAllBtn" onclick="ptTagAllUntaggedInFolder()" style="display:none">Tag all untagged in this folder</button>
-          <label style="display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text2);cursor:pointer"><input type="checkbox" onchange="ptToggleRename(this)" style="margin:0">Also rename files using AI labels</label>
-          <div id="ptStatus" class="form-msg"></div>
+          <label style="display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text2);cursor:pointer"><input type="checkbox" onchange="ptToggleRename(this)" style="margin:0">Also rename files using AI names (e.g. WBC_drink_beer-…)</label>
+          <div id="ptTagStatus" class="form-msg"></div>
         </div>
         <div id="ptFolders" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin-bottom:14px"></div>
         <div id="ptImages" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px"></div>
@@ -2835,10 +2836,10 @@ const CFG={clientId:'b7e650cb-f871-4884-b5ba-3f55c1d8d20b',authority:'https://lo
 const GOOGLE_CLIENT_ID='805946744245-e41ge33vlbr91t94olfqchk67o498ght.apps.googleusercontent.com';
 const GOOGLE_DRIVE_SCOPE='https://www.googleapis.com/auth/drive.readonly';
 
-// Photo Tagging — reads photos from SharePoint via Graph. Tag generation is paused until a
-// protected server-side Vision backend validates signed-in staff and writes tags back safely.
-// Photo Tagging must call a protected server-side Vision backend. Never put credentials in this
-// public GitHub Pages file. Configure the backend only after it validates signed-in staff.
+// Photo Tagging — AI tags come from the Azure Function in azure/photo-tagger, which holds the
+// Anthropic API key, checks the caller's Microsoft sign-in, and tags the photo with Claude. Set this
+// to the function's full address, e.g. 'https://<default domain>/api/tag-photo'. The address is not
+// a secret; never put an API key or other credential in this public file. Blank = AI tagging off.
 const PHOTO_TAGGING_BACKEND_URL='';
 const DIGITAL_MEDIA_DRIVE_ID='b!nNEymQHH-USapvbmTivj6MUjOnOvRKdGt3tKLEHQKgW6fFNcyMOoR51GxWrNifrc';
 const SP_SITE='marlingroupaus.sharepoint.com,9932d19c-c701-44f9-9aa6-f6e64e2be3e8';
@@ -2867,13 +2868,77 @@ const LIST_IDS={
   comments:'4d41274c-6a2e-459c-8658-b5d4593aa175',
   // My Work Plan 1.5 — one row per user (Title=lower-case email), syncing the My Work board layout
   // (buckets/placement/order/Today's 3) across devices instead of leaving it in localStorage only.
-  // null until Kimberley creates "Hub User Prefs" via Schema Tools; everything using it falls back
-  // to localStorage-only (today's behaviour) while it's unset.
+  // Found by name at sign-in (resolveHubUserPrefsList) once Kimberley creates "Hub User Prefs" from
+  // Admin & Schema; everything using it falls back to localStorage-only while it's unset.
   hubUserPrefs:null,
   // Social Calendar — one row per planned post (Facebook / Instagram / Google). Created by hand in
   // SharePoint; columns are listed in docs/SOCIAL_CALENDAR.md. GUID supplied by Kimberley, 18 Nov 2026.
   socialPosts:'0e78c896-ee5b-4936-9e27-8081432370d4',
 };
+
+// ═══ Project workspaces — foundations (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md, PR 1) ═══
+// The project board is built behind this switch. Off for everyone until it's ready; Kimberley can
+// preview it in her own browser with setProjectWorkspacesPreview(true) in the console (Schema
+// access required). Nothing else in the OS reads these helpers yet, so they change no screen.
+const PROJECT_WORKSPACES=false;
+const PROJECT_WORKSPACES_PREVIEW_KEY='marlin.projectWorkspacesPreview';
+function projectWorkspacesOn(){
+  if(PROJECT_WORKSPACES)return true;
+  try{return typeof canAccessPanel==='function'&&canAccessPanel('schema')&&localStorage.getItem(PROJECT_WORKSPACES_PREVIEW_KEY)==='on';}catch(e){return false;}
+}
+function setProjectWorkspacesPreview(on){
+  try{on?localStorage.setItem(PROJECT_WORKSPACES_PREVIEW_KEY,'on'):localStorage.removeItem(PROJECT_WORKSPACES_PREVIEW_KEY);}catch(e){}
+  return projectWorkspacesOn();
+}
+// One status vocabulary for shared and personal tasks. Old spellings map onto it; anything
+// unrecognised is kept as typed (shown as-is) rather than silently rewritten.
+const TASK_STATUS=['Not Started','In Progress','Blocked','In Review','On Hold','Done','Cancelled'];
+const TASK_STATUS_ALIASES={'not started':'Not Started','to do':'Not Started','todo':'Not Started','new':'Not Started','open':'Not Started',
+  'in progress':'In Progress','doing':'In Progress','started':'In Progress','blocked':'Blocked','waiting':'Blocked',
+  'in review':'In Review','review':'In Review','on hold':'On Hold','paused':'On Hold',
+  'done':'Done','complete':'Done','completed':'Done','closed':'Done','cancelled':'Cancelled','canceled':'Cancelled'};
+function normaliseTaskStatus(value){
+  const raw=String(value??'').trim();
+  if(!raw)return'Not Started';
+  return TASK_STATUS_ALIASES[raw.toLowerCase()]||raw;
+}
+function taskIsClosed(status){const s=normaliseTaskStatus(status);return s==='Done'||s==='Cancelled';}
+function parseJsonField(value,fallback){
+  if(value==null||value==='')return fallback;
+  if(typeof value!=='string')return value;
+  try{return JSON.parse(value);}catch(e){return fallback;}
+}
+// "Dependant on" values: JSON array of {ref:'T:12'|'PT:4'|'P:3', required:true} links, or plain
+// typed notes {note:'Logo sign-off'} until they're linked. A bare string from SharePoint is kept as
+// one note so nothing typed by hand is lost.
+function parseDependsOn(value){
+  if(value==null||value==='')return[];
+  const parsed=parseJsonField(value,null);
+  if(Array.isArray(parsed))return parsed.filter(d=>d&&(d.ref||d.note));
+  return[{note:String(value)}];
+}
+// Maps a SharePoint list item from Tasks & Job Tickets ('shared') or My Tasks ('personal') to one
+// shape for the project board. Read-only: existing loaders keep their own mapping until PR 3.
+function taskModel(item,kind){
+  const f=item?.fields||{};
+  const num=v=>v===undefined||v===null||v===''?null:Number(v);
+  return{
+    id:String(item?.id??''),kind,ref:(kind==='personal'?'PT:':'T:')+String(item?.id??''),
+    item:f.Title||'',itemRef:f.ItemRef||'',action:f.NextAction||'',
+    status:normaliseTaskStatus(kind==='personal'?(f.Status||f.Progress):f.Status),
+    assignee:(typeof f.AssignedTo==='string'?f.AssignedTo:(f.AssignedTo?.email||f.AssignedTo?.EmailAddress||f.AssignedTo?.LookupValue||f.AssignedTo?.Title))||f.AssigneeName||'',
+    blocker:f.BlockedReason||f.Blocker||'',
+    owner:f.TaskOwner||'',approver:f.Approver||'',
+    contributors:String(f.Contributors||'').split(/[,;\n]/).map(x=>x.trim()).filter(Boolean),
+    priority:num(f.SortOrder),urgency:f.Priority||'',sequence:f.Sequence||'',
+    due:(f.DueDate||'').slice(0,10),start:(f.StartDate||'').slice(0,10),
+    projectId:num(f.ProjectId),parentId:num(f.ParentTaskId),
+    milestone:f.IsMilestone===true||f.IsMilestone==='Yes',
+    checklist:parseJsonField(f.Checklist,[]),dependsOn:parseDependsOn(f.DependsOn),
+    waitingOnType:f.WaitingOnType||'',waitingOn:f.WaitingOn||'',followUp:(f.FollowUpDate||'').slice(0,10),
+    venue:f.Venue||'',modified:item?.lastModifiedDateTime||''
+  };
+}
 
 // Canonical taxonomy lists — single source of truth for the Submit form, the Activity detail
 // popup editor, and bulk import validation, which previously each hardcoded their own
@@ -5536,6 +5601,7 @@ async function loadAll(){
   await loadKeyDates();
   await loadM365Users();
   await loadAllComments();
+  await resolveHubUserPrefsList();
   await loadHubUserPrefs();
   ACTIVITIES_LOADED_AT=new Date();
   if(!isPreviewMode)loadMetaSnapshot(true); // not awaited: activity pages show Meta totals once it lands
@@ -7080,10 +7146,10 @@ async function searchGoogleDrive(){
 }
 
 // ═══════════════════════════════════════
-// PHOTO TAGGING — Google Vision called straight from the browser against the Digital Media
-// library. No Power Automate: fetch the image via Graph, send it to Vision with the API key,
-// write the labels back to the AITags column via Graph. Same shape as every other Graph call
-// in this app, just with one extra fetch() to Google in the middle.
+// PHOTO TAGGING — browse/search the Digital Media library via Graph. AI tags come from the
+// protected Azure photo tagger (PHOTO_TAGGING_BACKEND_URL): the OS sends the photo's id plus the
+// signed-in user's Graph token, the function fetches a thumbnail and asks Claude for tags, and the
+// OS writes the returned tags to the AITags column via Graph as before.
 // ═══════════════════════════════════════
 const PT_DRIVE_BASE=()=>`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/drives/${DIGITAL_MEDIA_DRIVE_ID}`;
 let ptFolderStack=[{id:'root',name:'Digital Media library'}];
@@ -7097,8 +7163,9 @@ function renderPhotoTagging(){
   const notConfigured=document.getElementById('ptNotConfigured');
   const wrap=document.getElementById('ptWrap');
   if(!notConfigured||!wrap)return;
-  if(!PHOTO_TAGGING_BACKEND_URL||!DIGITAL_MEDIA_DRIVE_ID){notConfigured.style.display='';wrap.style.display='none';return;}
-  notConfigured.style.display='none';wrap.style.display='';
+  if(!DIGITAL_MEDIA_DRIVE_ID){notConfigured.style.display='';wrap.style.display='none';return;}
+  // Browse, search and manual edits work without the tagger; only AI tagging needs it.
+  notConfigured.style.display=PHOTO_TAGGING_BACKEND_URL?'none':'';wrap.style.display='';
   if(!ptCurrentItems.length&&ptMode==='browse')ptLoadFolder();
 }
 
@@ -7115,7 +7182,7 @@ function ptGoToRoot(){ptMode='browse';ptFolderStack=[{id:'root',name:'Digital Me
 
 async function ptLoadFolder(){
   ptMode='browse';
-  const statusEl=document.getElementById('ptStatus');
+  const statusEl=document.getElementById('ptTagStatus');
   const foldersEl=document.getElementById('ptFolders');
   const imagesEl=document.getElementById('ptImages');
   const tagAllBtn=document.getElementById('ptTagAllBtn');
@@ -7214,46 +7281,48 @@ async function ptSaveTagsManually(itemId,tagsString){
 let ptRenameEnabled=false;
 function ptToggleRename(checkbox){ptRenameEnabled=checkbox.checked;}
 function ptSanitizeNamePart(text){return(text||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');}
-// Keeps a short id suffix so two photos that get the same top labels (ten different beer shots,
-// say) don't collide on the same filename within a folder.
-function ptGenerateFileName(originalName,labels,itemId){
+// Uses the tagger's suggested name (e.g. "WBC_drink_beer-tasting-paddle") and keeps a short id
+// suffix so ten different beer shots don't collide on the same filename within a folder.
+function ptGenerateFileName(originalName,suggestedName,itemId){
   const ext=(originalName.match(/\.[^.]+$/)||[''])[0].toLowerCase();
-  const base=labels.slice(0,3).map(l=>ptSanitizeNamePart(l.description)).filter(Boolean).join('-')||'photo';
+  const base=String(suggestedName||'').replace(/[^A-Za-z0-9_-]+/g,'-').replace(/-{2,}/g,'-').replace(/^[-_]+|[-_]+$/g,'').slice(0,80)||'photo';
   return`${base}-${String(itemId).slice(-5)}${ext}`;
 }
 
-function ptArrayBufferToBase64(buffer){
-  let binary='';const bytes=new Uint8Array(buffer);
-  for(let i=0;i<bytes.byteLength;i++)binary+=String.fromCharCode(bytes[i]);
-  return btoa(binary);
+// Folder path of the photo when browsing, sent to the tagger as a venue hint.
+function ptCurrentFolderPath(){
+  return ptMode==='browse'?ptFolderStack.map(f=>f.name).join('/'):'';
 }
 
 async function ptTagOne(itemId){
   const tile=document.getElementById('pt-item-'+itemId);
   const btn=tile?.querySelector('button');
+  const statusEl=document.getElementById('ptTagStatus');
+  if(!PHOTO_TAGGING_BACKEND_URL){
+    if(statusEl){statusEl.textContent='AI tagging is off until the Azure photo tagger is connected. You can still edit tags by hand.';statusEl.className='form-msg err';}
+    return false;
+  }
   if(btn){btn.disabled=true;btn.textContent='Tagging…';}
   try{
     const token=await getToken(true);
-    const imgRes=await fetch(`${PT_DRIVE_BASE()}/items/${itemId}/content`,{headers:{Authorization:'Bearer '+token}});
-    if(!imgRes.ok)throw new Error('Could not fetch image (HTTP '+imgRes.status+')');
-    const buffer=await imgRes.arrayBuffer();
-    const base64=ptArrayBufferToBase64(buffer);
-    throw new Error('Photo tagging is paused until a protected Vision backend is connected. Do not place an API key in this public app.');
-    if(!visionRes.ok)throw new Error('Vision API error (HTTP '+visionRes.status+')');
-    const visionData=await visionRes.json();
-    const labels=visionData.responses?.[0]?.labelAnnotations||[];
-    if(visionData.responses?.[0]?.error)throw new Error(visionData.responses[0].error.message||'Vision API returned an error');
-    const tagsString=labels.map(l=>l.description).join(', ');
+    const item=ptCurrentItems.find(it=>it.id===itemId);
+    const res=await fetch(PHOTO_TAGGING_BACKEND_URL,{
+      method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+      body:JSON.stringify({driveId:DIGITAL_MEDIA_DRIVE_ID,itemId,name:item?.name||'',folderPath:ptCurrentFolderPath()})
+    });
+    const result=await res.json().catch(()=>({}));
+    if(!res.ok)throw new Error(result.error||`Photo tagger error (HTTP ${res.status})`);
+    const tagsString=String(result.tags||'');
     const patchRes=await fetch(`${PT_DRIVE_BASE()}/items/${itemId}/listItem/fields`,{
       method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
       body:JSON.stringify({AITags:tagsString})
     });
     if(!patchRes.ok)throw new Error('Could not save tags back to SharePoint (HTTP '+patchRes.status+')');
     const inMemory=ptApplyTagsUpdate(itemId,tagsString,tile);
-    if(ptRenameEnabled&&labels.length&&inMemory?.name){
+    if(ptRenameEnabled&&result.suggestedName&&inMemory?.name){
       try{
-        const newName=ptGenerateFileName(inMemory.name,labels,itemId);
-        const renameRes=await fetch(`${PT_DRIVE_BASE()}/items/${itemId}`,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({name:newName})});
+        const newName=ptGenerateFileName(inMemory.name,result.suggestedName,itemId);
+        const renameRes=await fetch(`${PT_DRIVE_BASE()}/items/${itemId}`,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({name:newName,'@microsoft.graph.conflictBehavior':'fail'})});
         if(renameRes.ok){
           const renamed=await renameRes.json();
           inMemory.name=renamed.name;
@@ -7261,28 +7330,42 @@ async function ptTagOne(itemId){
           if(inFullIndex){inFullIndex.name=renamed.name;ptSaveIndexCache(ptFullIndex);}
           const nameEl=tile?.querySelector('.pt-name');
           if(nameEl){nameEl.textContent=renamed.name;nameEl.title=renamed.name;}
-        }
+        }else console.warn('Rename failed for',itemId,renameRes.status);
       }catch(renameError){console.warn('Rename failed for',itemId,renameError);}
     }
     if(btn){btn.disabled=false;btn.textContent='Re-tag';}
+    return true;
   }catch(e){
     if(btn){btn.disabled=false;btn.textContent='Retry';}
-    const statusEl=document.getElementById('ptStatus');
     if(statusEl){statusEl.textContent='Tagging failed for one image: '+e.message;statusEl.className='form-msg err';}
+    return false;
   }
 }
 
+// Tags up to PT_TAG_CONCURRENCY photos at once — each one is a separate AI call, so running a few
+// in parallel cuts a folder's wait several-fold without tripping rate limits.
+const PT_TAG_CONCURRENCY=3;
 async function ptTagAllUntaggedInFolder(){
-  const statusEl=document.getElementById('ptStatus');
+  const statusEl=document.getElementById('ptTagStatus');
   const untagged=ptCurrentItems.filter(it=>!it.folder&&ptIsImage(it.name)&&!ptTagsOf(it));
   if(!untagged.length)return;
+  if(!PHOTO_TAGGING_BACKEND_URL){ptTagOne(untagged[0].id);return;}
   const btn=document.getElementById('ptTagAllBtn');if(btn)btn.disabled=true;
-  for(let i=0;i<untagged.length;i++){
-    if(statusEl){statusEl.textContent=`Tagging ${i+1} of ${untagged.length}…`;statusEl.className='form-msg';}
-    await ptTagOne(untagged[i].id);
+  let next=0,done=0,failed=0;
+  const worker=async()=>{
+    while(next<untagged.length){
+      const item=untagged[next++];
+      const ok=await ptTagOne(item.id);
+      done++;if(!ok)failed++;
+      if(statusEl){statusEl.textContent=`Tagged ${done} of ${untagged.length}…${failed?` (${failed} failed)`:''}`;statusEl.className='form-msg';}
+    }
+  };
+  await Promise.all(Array.from({length:Math.min(PT_TAG_CONCURRENCY,untagged.length)},worker));
+  if(statusEl){
+    statusEl.textContent=failed?`Done, but ${failed} of ${untagged.length} failed. Click Retry on those photos.`:`Done — tagged ${untagged.length} image${untagged.length!==1?'s':''}.`;
+    statusEl.className=failed?'form-msg err':'form-msg ok';
   }
-  if(statusEl){statusEl.textContent=`Done — tagged ${untagged.length} image${untagged.length!==1?'s':''}.`;statusEl.className='form-msg ok';}
-  if(btn){btn.disabled=false;btn.style.display='none';}
+  if(btn){btn.disabled=false;btn.style.display=failed?'':'none';}
 }
 
 // Walks the library one DEPTH LEVEL at a time, fetching every folder at that level in parallel
@@ -7351,7 +7434,7 @@ async function ptRefreshIndex(){
 
 async function ptSearch(){
   const q=(document.getElementById('ptSearchInput').value||'').trim().toLowerCase();
-  const statusEl=document.getElementById('ptStatus');
+  const statusEl=document.getElementById('ptTagStatus');
   const foldersEl=document.getElementById('ptFolders');
   const imagesEl=document.getElementById('ptImages');
   const tagAllBtn=document.getElementById('ptTagAllBtn');
@@ -16822,13 +16905,52 @@ const SCHEMA_KNOWN_GAPS=[
   {listKey:'campaigns',name:'DesignJobCreated',displayName:'Design Job Created',type:'yesno',purpose:'Marks that approval has already created this activity\'s proposed work items, so re-approving never creates a second set. Already read by the Hub; this is the first time anything writes to it.'},
   {listKey:'campaigns',name:'WebStatus',displayName:'Web Status',type:'choice',choices:'Not Required, To Do, In Progress, Done',purpose:'Build Channels checklist — Didier’s web build status.'},
   {listKey:'campaigns',name:'LoadedStatus',displayName:'Loaded Status',type:'choice',choices:'Not Required, To Do, In Progress, Done',purpose:'Build Channels checklist — Amelia’s Loaded Rewards build status.'},
-  {listKey:'campaigns',name:'SocialStatus',displayName:'Social Status',type:'choice',choices:'Not Required, To Do, In Progress, Done',purpose:'Build Channels checklist — Marketing’s social build status.'}
+  {listKey:'campaigns',name:'SocialStatus',displayName:'Social Status',type:'choice',choices:'Not Required, To Do, In Progress, Done',purpose:'Build Channels checklist — Marketing’s social build status.'},
+  {listKey:'myTasks',name:'ProjectId',displayName:'Project Id',type:'number',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — links the task to its project.'},
+  {listKey:'myTasks',name:'ItemRef',displayName:'Item',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — the "Item" column: venue, asset, campaign or component.'},
+  {listKey:'myTasks',name:'NextAction',displayName:'Action',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — the "Action" column: the immediate next step.'},
+  {listKey:'myTasks',name:'SortOrder',displayName:'Sort Order',type:'number',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — numeric priority (1 = first) within a project.'},
+  {listKey:'myTasks',name:'Sequence',displayName:'Sequence',type:'choice',choices:'Now, Next, Later, Parked',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — Now / Next / Later / Parked horizon, same as personal tasks.'},
+  {listKey:'myTasks',name:'ParentTaskId',displayName:'Parent Task Id',type:'number',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — subtasks.'},
+  {listKey:'myTasks',name:'IsMilestone',displayName:'Is Milestone',type:'yesno',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — marks a milestone.'},
+  {listKey:'myTasks',name:'Checklist',displayName:'Checklist',type:'multitext',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — checklist items as JSON.'},
+  {listKey:'myTasks',name:'DependsOn',displayName:'Depends On',type:'multitext',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — the "Dependant on" column: prerequisite links (and typed notes) as JSON.'},
+  {listKey:'myTasks',name:'WaitingOnType',displayName:'Waiting On Type',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — Person, Approval, Information, Resources, Access or Integration.'},
+  {listKey:'myTasks',name:'WaitingOn',displayName:'Waiting On',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — who or what the task is waiting on (email or name).'},
+  {listKey:'myTasks',name:'FollowUpDate',displayName:'Follow Up Date',type:'date',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — when to chase a wait.'},
+  {listKey:'myTasks',name:'TaskOwner',displayName:'Task Owner',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — accountable owner (email).'},
+  {listKey:'myTasks',name:'Approver',displayName:'Approver',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — approver (email).'},
+  {listKey:'myTasks',name:'Contributors',displayName:'Contributors',type:'multitext',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — contributor emails.'},
+  {listKey:'myTasks',name:'StartDate',displayName:'Start Date',type:'date',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — start date for the Gantt view.'},
+  {listKey:'personalTasks',name:'ItemRef',displayName:'Item',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — the "Item" column: venue, asset, campaign or component.'},
+  {listKey:'personalTasks',name:'NextAction',displayName:'Action',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — the "Action" column: the immediate next step.'},
+  {listKey:'personalTasks',name:'IsMilestone',displayName:'Is Milestone',type:'yesno',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — marks a milestone.'},
+  {listKey:'personalTasks',name:'Checklist',displayName:'Checklist',type:'multitext',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — checklist items as JSON.'},
+  {listKey:'personalTasks',name:'DependsOn',displayName:'Depends On',type:'multitext',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — the "Dependant on" column: prerequisite links (and typed notes) as JSON.'},
+  {listKey:'personalTasks',name:'WaitingOnType',displayName:'Waiting On Type',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — Person, Approval, Information, Resources, Access or Integration.'},
+  {listKey:'personalTasks',name:'WaitingOn',displayName:'Waiting On',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — who or what the task is waiting on (email or name).'},
+  {listKey:'personalTasks',name:'FollowUpDate',displayName:'Follow Up Date',type:'date',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — when to chase a wait.'},
+  {listKey:'personalTasks',name:'StartDate',displayName:'Start Date',type:'date',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — start date for the Gantt view.'},
+  {listKey:'projects',name:'Workstream',displayName:'Workstream',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — groups projects in the library and navigator.'},
+  {listKey:'projects',name:'ProjectKind',displayName:'Project Kind',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — kind of project (campaign, website, platform, admin …).'},
+  {listKey:'projects',name:'Venue',displayName:'Venue',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — venue the project is for (text, so a new venue never breaks saves).'},
+  {listKey:'projects',name:'Department',displayName:'Department',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — owning department.'},
+  {listKey:'projects',name:'Members',displayName:'Members',type:'multitext',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — member emails.'},
+  {listKey:'projects',name:'OwnerEmail',displayName:'Owner Email',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — accountable owner (email).'},
+  {listKey:'projects',name:'ProjectRank',displayName:'Project Rank',type:'number',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — order of the project tabs and library.'},
+  {listKey:'projects',name:'StartDate',displayName:'Start Date',type:'date',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — project start date.'},
+  {listKey:'projects',name:'CompletionCriteria',displayName:'Completion Criteria',type:'multitext',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — what "done" means for the project.'},
+  {listKey:'projects',name:'IsTemplate',displayName:'Is Template',type:'yesno',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — marks a project used as a template (the workbook\'s TEMPLATE sheet).'},
+  {listKey:'comments',name:'ItemKey',displayName:'Item Key',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — task:<id>, ptask:<id> or project:<id>, so tasks and projects can have comments.'},
+  {listKey:'comments',name:'EntryType',displayName:'Entry Type',type:'text',purpose:'Project workspaces (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md §4.8) — Comment, Action or System (action-log entries).'}
 ];
 // Existing Choice columns that need specific values present, as opposed to SCHEMA_KNOWN_GAPS above
 // (which only ever creates a column that doesn't exist yet). Additive only — never removes a
 // choice a column already has, only adds what's missing from requiredChoices.
 const SCHEMA_CHOICE_ENSURE=[
-  {listKey:'personalTasks',name:'Status',displayName:'Status',requiredChoices:['Not Started','In Progress','Blocked','Done','Converted'],purpose:'My Work Plan 1.4 — personal tasks need In Progress/Blocked so they can land in the "Needs a decision" bucket, same as shared tasks.'}
+  {listKey:'personalTasks',name:'Status',displayName:'Status',requiredChoices:['Not Started','In Progress','Blocked','Done','Converted','In Review','On Hold','Cancelled'],purpose:'My Work Plan 1.4 — personal tasks need In Progress/Blocked so they can land in the "Needs a decision" bucket, same as shared tasks.'},
+  {listKey:'myTasks',name:'Status',displayName:'Status',requiredChoices:['In Review','On Hold','Cancelled'],purpose:'Project workspaces — extra task statuses. Additive: existing values are kept.'},
+  {listKey:'projects',name:'Status',displayName:'Status',requiredChoices:['Cancelled'],purpose:'Project workspaces — lets a project be closed without marking it Done.'}
 ];
 let SCHEMA_TOOL_COLUMNS={};
 let _schemaShowReadyColumns=false; // ready (already-created) rows stay collapsed by default — only "Missing" needs attention
@@ -17040,6 +17162,7 @@ async function renderSchemaTools(forceRefresh){
     await renderSchemaChoiceChecks(token);
     renderStageCleanup();
     renderDesignRequestsSetup();
+    renderHubUserPrefsSetup();
     renderOsSettingsSetup();
     renderBookletCheckSetup();
   }catch(e){
@@ -17186,6 +17309,64 @@ async function resolveListIdByName(name,token){
     next=data['@odata.nextLink']||'';
   }
   return'';
+}
+// ═══ Hub User Prefs list ═══
+// One row per person (Title = lower-case email; PrefsJson; UpdatedAt) so My Work layout, project
+// tabs, favourites and grid layouts follow a person across devices. Found by name at sign-in, like
+// Design Requests and OS Settings, so no GUID needs pasting into LIST_IDS. Holds layout only, never
+// shared data; everyone with Hub access can read the rows, which is fine for layout settings.
+const HUB_PREFS_LIST_NAME='Hub User Prefs';
+const HUB_PREFS_COLUMNS=[
+  {name:'PrefsJson',displayName:'Prefs JSON',text:{allowMultipleLines:true}},
+  {name:'UpdatedAt',displayName:'Updated At',text:{}},
+];
+async function resolveHubUserPrefsList(){
+  if(LIST_IDS.hubUserPrefs||!isAuthed||isPreviewMode)return LIST_IDS.hubUserPrefs;
+  try{LIST_IDS.hubUserPrefs=await resolveListIdByName(HUB_PREFS_LIST_NAME,await getToken())||null;}
+  catch(e){console.warn('Hub User Prefs list lookup failed:',e);}
+  return LIST_IDS.hubUserPrefs;
+}
+async function renderHubUserPrefsSetup(){
+  const el=document.getElementById('schemaHubUserPrefs');if(!el)return;
+  let missing=[],err='';
+  try{
+    await resolveHubUserPrefsList();
+    if(LIST_IDS.hubUserPrefs){
+      const cols=await fetchListColumnsRaw(LIST_IDS.hubUserPrefs,await getToken());
+      missing=HUB_PREFS_COLUMNS.filter(d=>!cols.some(c=>c.name===d.name));
+    }
+  }catch(e){err=e.message;}
+  el.innerHTML=`<div class="card"><div class="card-h"><span class="card-title">Hub User Prefs list (layouts follow you across devices)</span></div><div class="card-body" style="padding:14px 16px">
+    <div class="u-meta" style="margin-bottom:8px">One row per person: My Work layout, open project tabs, favourites and grid layouts. Layout only, never shared work data.</div>
+    ${err?`<div class="form-msg err">${escapeAttr(err)}</div>`
+      :!LIST_IDS.hubUserPrefs?`<div style="font-size:13px;margin-bottom:10px">The <strong>Hub User Prefs</strong> list doesn't exist yet. Until it does, layouts are saved in this browser only.</div><button class="btn btn-p" onclick="createHubUserPrefsList(this)">Create the Hub User Prefs list</button>`
+      :missing.length?`<div style="font-size:13px;margin-bottom:10px">The list exists, but ${missing.map(c=>escapeAttr(c.displayName)).join(', ')} ${missing.length===1?'is':'are'} missing.</div><button class="btn btn-p" onclick="createHubUserPrefsList(this)">Add the missing columns</button>`
+      :`<div style="font-size:13px">✓ Ready. Layouts now sync across devices.</div>`}
+    <div id="hubUserPrefsMsg" class="form-msg"></div></div></div>`;
+}
+async function createHubUserPrefsList(btn){
+  if(!canAccessPanel('schema'))return;
+  if(!LIST_IDS.hubUserPrefs&&!confirm(`Create the SharePoint list "${HUB_PREFS_LIST_NAME}" with columns ${HUB_PREFS_COLUMNS.map(c=>c.displayName).join(' and ')}?\n\nIt holds one row per person with their layout settings only.`))return;
+  btn.disabled=true;btn.textContent='Working…';
+  const failures=[];
+  try{
+    const token=await getToken(true);
+    if(!LIST_IDS.hubUserPrefs){
+      const res=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({displayName:HUB_PREFS_LIST_NAME,list:{template:'genericList'}})});
+      if(!res.ok)throw new Error('Could not create the list: HTTP '+res.status+' '+(await res.text()).substring(0,200));
+      LIST_IDS.hubUserPrefs=(await res.json()).id;
+    }
+    const cols=(await fetchListColumnsRaw(LIST_IDS.hubUserPrefs,token)).map(c=>c.name);
+    for(const def of HUB_PREFS_COLUMNS){
+      if(cols.includes(def.name))continue;
+      const r=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${LIST_IDS.hubUserPrefs}/columns`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(def)});
+      if(!r.ok)failures.push(`${def.displayName}: HTTP ${r.status}`);
+    }
+  }catch(e){failures.push(e.message);}
+  if(!failures.length){_hubPrefsLoaded=false;await loadHubUserPrefs();}
+  await renderHubUserPrefsSetup();
+  const m=document.getElementById('hubUserPrefsMsg');
+  if(m){m.textContent=failures.length?`Some steps failed: ${failures.join(' · ')}`:'✓ Hub User Prefs list ready.';m.className=failures.length?'form-msg err':'form-msg ok';}
 }
 async function renderOsSettingsSetup(){
   const el=document.getElementById('schemaOsSettings');if(!el)return;
