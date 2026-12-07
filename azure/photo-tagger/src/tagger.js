@@ -54,13 +54,29 @@ export function tagsString(t) {
 
 // Tenant id from a Microsoft access token. Only trusted after Graph has accepted the same token
 // (see index.js), because Graph is what verifies the signature.
-export function tenantOf(token) {
+function claimsOf(token) {
   try {
-    const payload = JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8'));
-    return payload.tid || null;
+    return JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8')) || {};
   } catch {
-    return null;
+    return {};
   }
+}
+
+export function tenantOf(token) {
+  return claimsOf(token).tid || null;
+}
+
+// Sign-in name (email) in the token, lower-cased. Like tid, this is only a pre-filter: the token is
+// verified when Graph serves the thumbnail with it, so a forged token still fails at that step.
+export function userOf(token) {
+  const c = claimsOf(token);
+  return String(c.upn || c.preferred_username || c.unique_name || '').toLowerCase() || null;
+}
+
+// ALLOWED_USERS: optional comma-separated sign-in names. Blank = anyone in the tenant.
+export function userAllowed(user, allowList) {
+  const list = String(allowList || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  return list.length === 0 || (!!user && list.includes(user));
 }
 
 export function buildUserPrompt({ name, folderPath }) {

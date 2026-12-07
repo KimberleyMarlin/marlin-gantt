@@ -1,6 +1,6 @@
 import { app } from '@azure/functions';
 import Anthropic from '@anthropic-ai/sdk';
-import { MODEL, TAG_SCHEMA, SYSTEM_PROMPT, tagsString, tenantOf, buildUserPrompt } from './tagger.js';
+import { MODEL, TAG_SCHEMA, SYSTEM_PROMPT, tagsString, tenantOf, userOf, userAllowed, buildUserPrompt } from './tagger.js';
 
 // Digital Media library drive. Only photos in this library can be tagged.
 const DEFAULT_DRIVE_ID = 'b!nNEymQHH-USapvbmTivj6MUjOnOvRKdGt3tKLEHQKgW6fFNcyMOoR51GxWrNifrc';
@@ -29,6 +29,9 @@ app.http('tag-photo', {
     const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
     if (!token || tenantOf(token) !== allowedTenant) {
       return json(401, { error: 'Sign in to the OS with your Marlin Microsoft account first.' });
+    }
+    if (!userAllowed(userOf(token), process.env.ALLOWED_USERS)) {
+      return json(403, { error: 'AI tagging is not switched on for your account yet. You can still tag photos by hand.' });
     }
 
     let body;
@@ -82,6 +85,8 @@ app.http('tag-photo', {
       throw error;
     }
 
+    // Token usage per photo, for the cost check before any bulk run (Function App > Log stream).
+    context.log('tag-photo usage', JSON.stringify({ itemId, model: response.model, usage: response.usage }));
     if (response.stop_reason === 'refusal') return json(422, { error: 'The AI declined to tag this photo. Tag it by hand instead.' });
     if (response.stop_reason === 'max_tokens') return json(502, { error: 'The AI response was cut off. Try again.' });
     const text = response.content.find((b) => b.type === 'text')?.text || '';

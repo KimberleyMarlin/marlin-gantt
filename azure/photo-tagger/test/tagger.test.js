@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tagsString, tenantOf, TAG_SCHEMA } from '../src/tagger.js';
+import { tagsString, tenantOf, userOf, userAllowed, TAG_SCHEMA } from '../src/tagger.js';
 
 test('tagsString includes venue code and name, drops unknown/none, dedupes', () => {
   const s = tagsString({ venue: 'WBC', scene: 'drink', subjects: ['beer', 'Beer', 'tasting paddle'], setting: 'indoor', people: 'none', mood: ['social'] });
@@ -16,4 +16,15 @@ test('tenantOf reads tid and survives junk', () => {
 
 test('schema requires every property', () => {
   assert.deepEqual([...TAG_SCHEMA.required].sort(), Object.keys(TAG_SCHEMA.properties).sort());
+});
+
+test('userAllowed: blank list allows everyone in the tenant, otherwise exact sign-in names only', () => {
+  const tok = (c) => 'x.' + Buffer.from(JSON.stringify(c)).toString('base64url') + '.y';
+  assert.equal(userOf(tok({ upn: 'Someone@Example.com' })), 'someone@example.com');
+  assert.equal(userOf(tok({ preferred_username: 'a@b.com' })), 'a@b.com');
+  assert.equal(userOf('garbage'), null);
+  assert.equal(userAllowed('a@b.com', ''), true);
+  assert.equal(userAllowed('a@b.com', ' A@b.com , c@d.com'), true);
+  assert.equal(userAllowed('x@b.com', 'a@b.com'), false);
+  assert.equal(userAllowed(null, 'a@b.com'), false);
 });

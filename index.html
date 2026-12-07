@@ -2122,7 +2122,7 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
         <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
           <button class="btn btn-s" id="ptTagAllBtn" onclick="ptTagAllUntaggedInFolder()" style="display:none">Tag all untagged in this folder</button>
           <label style="display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text2);cursor:pointer"><input type="checkbox" onchange="ptToggleRename(this)" style="margin:0">Also rename files using AI names (e.g. WBC_drink_beer-…)</label>
-          <div id="ptStatus" class="form-msg"></div>
+          <div id="ptTagStatus" class="form-msg"></div>
         </div>
         <div id="ptFolders" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin-bottom:14px"></div>
         <div id="ptImages" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px"></div>
@@ -7116,7 +7116,7 @@ function ptGoToRoot(){ptMode='browse';ptFolderStack=[{id:'root',name:'Digital Me
 
 async function ptLoadFolder(){
   ptMode='browse';
-  const statusEl=document.getElementById('ptStatus');
+  const statusEl=document.getElementById('ptTagStatus');
   const foldersEl=document.getElementById('ptFolders');
   const imagesEl=document.getElementById('ptImages');
   const tagAllBtn=document.getElementById('ptTagAllBtn');
@@ -7231,7 +7231,7 @@ function ptCurrentFolderPath(){
 async function ptTagOne(itemId){
   const tile=document.getElementById('pt-item-'+itemId);
   const btn=tile?.querySelector('button');
-  const statusEl=document.getElementById('ptStatus');
+  const statusEl=document.getElementById('ptTagStatus');
   if(!PHOTO_TAGGING_BACKEND_URL){
     if(statusEl){statusEl.textContent='AI tagging is off until the Azure photo tagger is connected. You can still edit tags by hand.';statusEl.className='form-msg err';}
     return false;
@@ -7280,7 +7280,7 @@ async function ptTagOne(itemId){
 // in parallel cuts a folder's wait several-fold without tripping rate limits.
 const PT_TAG_CONCURRENCY=3;
 async function ptTagAllUntaggedInFolder(){
-  const statusEl=document.getElementById('ptStatus');
+  const statusEl=document.getElementById('ptTagStatus');
   const untagged=ptCurrentItems.filter(it=>!it.folder&&ptIsImage(it.name)&&!ptTagsOf(it));
   if(!untagged.length)return;
   if(!PHOTO_TAGGING_BACKEND_URL){ptTagOne(untagged[0].id);return;}
@@ -7368,7 +7368,7 @@ async function ptRefreshIndex(){
 
 async function ptSearch(){
   const q=(document.getElementById('ptSearchInput').value||'').trim().toLowerCase();
-  const statusEl=document.getElementById('ptStatus');
+  const statusEl=document.getElementById('ptTagStatus');
   const foldersEl=document.getElementById('ptFolders');
   const imagesEl=document.getElementById('ptImages');
   const tagAllBtn=document.getElementById('ptTagAllBtn');

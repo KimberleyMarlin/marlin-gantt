@@ -25,6 +25,7 @@ The tag word list is in `src/vocabulary.js`. Edit it and redeploy to change tags
 | `ANTHROPIC_API_KEY` | Key from console.anthropic.com → API Keys. Never commit it. |
 | `ALLOWED_TENANT_ID` | `cafae2a4-6902-432a-9d2f-914bf980f181` (Marlin's Microsoft tenant) |
 | `ALLOWED_DRIVE_ID` | Optional. Defaults to the Digital Media library. |
+| `ALLOWED_USERS` | Optional. Comma-separated Marlin sign-in emails allowed to AI-tag (e.g. just Kim's for the demo). Blank = anyone in the tenant. |
 
 CORS (Function App → API → CORS): add only the OS's own origin, e.g. `https://<name>.github.io`.
 
