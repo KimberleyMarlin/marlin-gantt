@@ -23,7 +23,7 @@ Columns: Supplier (Title), Card used (e.g. "Amex ending 1006", last 4 digits onl
 
 1. Log a purchase from phone or computer, receipt upload — **done**
 2. Shared log view with totals by venue and category — **done** (Shared log tab, `frank.html#log`)
-3. Auto-read receipts
+3. Auto-read receipts — **built, switched off until set up**: `read-receipt` in `azure/photo-tagger`; set `RECEIPT_READER_URL` in `frank.html` (see that folder's README)
 4. Statement upload and reconciliation
 5. Export for Sarah — **done** (For accounts tab, `frank.html#accounts`): fills in accounts' Amex reconciliation form for a card and statement period. Copy rows for Excel, Download CSV, Download Excel form (same layout and cells as the form), Mark as sent to accounts
 6. Marketing categories to the marketing hub SharePoint List

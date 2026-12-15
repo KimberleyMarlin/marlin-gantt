@@ -119,6 +119,8 @@
   .recon .v.pos{color:var(--positive)}
   .actions{display:flex;flex-wrap:wrap;gap:var(--space-2);margin:var(--space-4) 0}
   .sheet td.no{color:var(--attention);font-weight:700}
+  .auto{background:var(--positive-tint)!important}
+  #readNote{color:var(--ink-brand);font-weight:600}
   .demo{background:var(--gold-100);color:var(--ink-brand);font:800 12px/1.2 var(--font-sans);letter-spacing:.04em;text-transform:uppercase;text-align:center;padding:6px}
 </style>
 </head>
@@ -172,6 +174,7 @@
           <div style="flex:1;min-width:0">
             <div class="name" id="fileName"></div>
             <div class="hint" id="fileSize"></div>
+            <div class="hint hidden" id="readNote" role="status"></div>
             <button type="button" class="link" onclick="clearFile()">Remove and choose another</button>
           </div>
         </div>
@@ -329,6 +332,11 @@ const RECEIPTS_LIBRARY='Marketing Documents';
 const FINANCE_FOLDER='00. OS/Finance';
 const RECEIPTS_FOLDER=FINANCE_FOLDER+'/Receipts';
 const GRAPH='https://graph.microsoft.com/v1.0';
+// Receipt reading: the Azure Function in azure/photo-tagger (read-receipt), which holds the Anthropic
+// key and checks the caller's Marlin sign-in. Set to its full address, e.g.
+// 'https://<function app default domain>/api/read-receipt'. Not a secret; never put a key here.
+// Blank = receipts are not read automatically (the form works as before).
+const RECEIPT_READER_URL='';
 
 // Businesses match the "Business" list on accounts' Amex reconciliation form, so the export needs
 // no translating. Labels add the everyday venue name where it differs. Stored as plain text.
@@ -508,6 +516,7 @@ function fillChoices(){
   $('category').innerHTML='<option value="">Choose a category</option>'+CATEGORIES.map(c=>`<option>${esc(c)}</option>`).join('');
   $('amount').addEventListener('input',()=>{if(!gstTouched&&!$('noGst').checked)autoGst();});
   $('gst').addEventListener('input',()=>{gstTouched=true;});
+  AUTO_FIELDS.forEach(id=>$(id).addEventListener('input',()=>{$(id).classList.remove('auto');if(id==='date')$(id).dataset.touched='1';}));
   $('noGst').addEventListener('change',()=>{const no=$('noGst').checked;$('gst').disabled=no;if(no)$('gst').value='0.00';else{gstTouched=false;autoGst();}});
 }
 function knownCards(){
@@ -518,9 +527,11 @@ function fillCards(){
   const el=$('card'),cur=el.value||localStorage.getItem('frank.card')||'',cards=knownCards();
   el.innerHTML=(cards.length?'<option value="">Choose a card</option>':'')+cards.map(c=>`<option>${esc(c)}</option>`).join('')+'<option value="__new">Add a card…</option>';
   el.value=cards.includes(cur)?cur:(cards.length?'':'__new');
+  show('newCard',el.value==='__new');
 }
 function autoGst(){const a=parseMoney($('amount').value);$('gst').value=isNaN(a)||!$('amount').value?'':(Math.round(a/11*100)/100).toFixed(2);}
 function newEntry(){
+  delete $('date').dataset.touched;
   $('form').reset();
   clearFile();
   gstTouched=false;$('gst').disabled=false;
@@ -559,8 +570,52 @@ async function takeFile(f){
   $('fileSize').textContent=fmtSize(file.size)+(file!==f?' (resized for upload)':'');
   $('thumb').innerHTML=isPdf(file)?'<div class="doc">PDF</div>':`<img alt="Receipt preview" src="${URL.createObjectURL(file)}">`;
   show('dropEmpty',false);show('dropFull');
+  readReceipt(file);
 }
-function clearFile(){file=null;show('dropEmpty');show('dropFull',false);$('thumb').innerHTML='';}
+function clearFile(){file=null;readSeq++;show('dropEmpty');show('dropFull',false);show('readNote',false);$('thumb').innerHTML='';clearAuto();}
+
+// ═══ Auto-read the receipt ═══
+// Sends the photo or PDF to the receipt reader and fills in any field the person hasn't typed in yet.
+// Filled fields are tinted green until edited. Nothing is saved until the person presses Save.
+let readSeq=0;
+const AUTO_FIELDS=['date','supplier','amount','gst','invoice','purpose','category'];
+function clearAuto(){AUTO_FIELDS.forEach(id=>$(id).classList.remove('auto'));}
+function readNote(text){$('readNote').textContent=text;show('readNote',!!text);}
+const fileToBase64=f=>new Promise((ok,bad)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]||'');r.onerror=()=>bad(r.error);r.readAsDataURL(f);});
+async function readReceipt(f){
+  if(!DEMO&&!RECEIPT_READER_URL)return;
+  const mediaType=isPdf(f)?'application/pdf':f.type;
+  if(!['image/jpeg','image/png','image/gif','image/webp','application/pdf'].includes(mediaType)||f.size>15*1048576){readNote('');return;}
+  const seq=++readSeq;
+  readNote('Reading the receipt…');
+  try{
+    let r;
+    if(DEMO){
+      await new Promise(x=>setTimeout(x,600));
+      r={isReceipt:true,date:'2026-11-18',supplier:'Meta Platforms',total:'94.60',gst:'8.60',gstShown:true,invoiceNumber:'FBADS-248-106813524',description:'Facebook and Instagram ads',category:'Marketing & Advertising'};
+    }else{
+      const res=await fetch(RECEIPT_READER_URL,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+await token()},
+        body:JSON.stringify({mediaType,data:await fileToBase64(f),fileName:f.name||''})});
+      r=await res.json().catch(()=>({}));
+      if(!res.ok)throw new Error(r.error||`The receipt reader failed (HTTP ${res.status}).`);
+    }
+    if(seq!==readSeq)return; // the file was removed or replaced meanwhile
+    if(!r.isReceipt){readNote('This doesn\'t look like a receipt or invoice. Check the file, or fill the details in by hand.');return;}
+    const filled=[];
+    const put=(id,val)=>{const el=$(id);if(!val||el.value.trim()&&!(id==='date'&&el.value===todayISO()&&!el.dataset.touched))return;el.value=val;el.classList.add('auto');filled.push(id);};
+    put('date',r.date);put('supplier',r.supplier);put('amount',r.total);put('invoice',r.invoiceNumber);put('purpose',r.description);
+    if(r.category&&!$('category').value&&CATEGORIES.includes(r.category)){$('category').value=r.category;$('category').classList.add('auto');filled.push('category');}
+    if(r.gstShown&&!gstTouched&&!$('noGst').checked){
+      if(Number(r.gst)===0){$('noGst').checked=true;$('gst').value='0.00';$('gst').disabled=true;}
+      else{$('gst').value=r.gst;$('gst').classList.add('auto');}
+      gstTouched=true;filled.push('gst');
+    }else if(filled.includes('amount')&&!gstTouched&&!$('noGst').checked)autoGst();
+    readNote(filled.length?'Details filled in from the receipt (shaded green). Check them before saving.':'Read the receipt, but there was nothing new to fill in.');
+  }catch(e){
+    if(seq!==readSeq||e.message==='Redirecting to sign in')return;
+    readNote('Couldn\'t read this receipt automatically: fill the details in by hand. ('+e.message+')');
+  }
+}
 // Phone photos are often 3–8 MB. Resize to 2400px on the long side so uploads are quick on mobile
 // data and still easy to read. If the browser can't read the image (e.g. HEIC on some devices),
 // the original file is uploaded unchanged.

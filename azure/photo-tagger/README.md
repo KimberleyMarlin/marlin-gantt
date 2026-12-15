@@ -1,4 +1,9 @@
-# Marlin OS photo tagger (Azure Function)
+# Marlin OS photo tagger and Frank receipt reader (Azure Function)
+
+One Function App with two endpoints, sharing the Anthropic key and the Marlin sign-in check:
+
+- `POST /api/tag-photo`: Photo Tagging in the OS (below).
+- `POST /api/read-receipt`: auto-reads receipts in Frank Finance (`frank.html`), see "Receipt reader" at the end.
 
 Tags photos in the SharePoint **Digital Media** library with Claude, for the OS's Photo Tagging page.
 It keeps the Anthropic API key out of the public `index.html`.
@@ -25,6 +30,7 @@ The tag word list is in `src/vocabulary.js`. Edit it and redeploy to change tags
 | `ANTHROPIC_API_KEY` | Key from console.anthropic.com → API Keys. Never commit it. |
 | `ALLOWED_TENANT_ID` | `cafae2a4-6902-432a-9d2f-914bf980f181` (Marlin's Microsoft tenant) |
 | `ALLOWED_DRIVE_ID` | Optional. Defaults to the Digital Media library. |
+| `RECEIPT_ALLOWED_USERS` | Optional. Comma-separated sign-in emails allowed to use receipt reading. Blank = anyone in the tenant. |
 | `ALLOWED_USERS` | Optional. Comma-separated Marlin sign-in emails allowed to AI-tag (e.g. just Kim's for the demo). Blank = anyone in the tenant. |
 
 CORS (Function App → API → CORS): add only the OS's own origin, e.g. `https://<name>.github.io`.
@@ -55,3 +61,19 @@ Set `PHOTO_TAGGING_BACKEND_URL` in `index.html` to
 ```bash
 npm install && npm test
 ```
+
+## Receipt reader (Frank Finance)
+
+1. Frank sends `POST /api/read-receipt` with `{mediaType, data, fileName}` (the photo, resized on the
+   phone to 2400px, or the PDF, as base64; 15 MB at most) and the signed-in user's Microsoft token.
+2. The function rejects other tenants, then checks the token with Microsoft Graph (`/me`).
+3. It asks Claude (`claude-opus-5-5`, low effort, structured JSON output) for the date, supplier,
+   total, GST, invoice number, a short description and a suggested category (`src/receipt.js`).
+   Values that don't look right are dropped, so the person types them instead.
+4. It returns the details. Frank fills in only the empty fields and shades them green for checking.
+   Nothing is stored by the function.
+
+To switch it on: deploy as above, then set `RECEIPT_READER_URL` in `frank.html` to
+`https://<Function App default domain>/api/read-receipt`, and add Frank's origin
+(`https://kimberleymarlin.github.io`) under Function App → API → CORS if it isn't there yet.
+The categories in `src/receipt.js` must match `CATEGORIES` in `frank.html` (a test checks this).
