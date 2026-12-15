@@ -2124,10 +2124,11 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
       <div id="ptNotConfigured" style="display:none;background:var(--gold-bg);border:1px solid #dccea5;border-radius:var(--r);padding:11px 13px;margin-bottom:12px;font-size:12px;color:var(--text2);line-height:1.5"><strong>AI tagging is off.</strong> Browsing, search and manual tag edits still work. AI tagging switches on once the Azure photo tagger's address is set in PHOTO_TAGGING_BACKEND_URL (see azure/photo-tagger/README.md). Never paste an API key into this public app.</div>
       <div id="ptWrap" style="display:none">
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
-          <input class="form-input" id="ptSearchInput" type="search" placeholder="Search every tagged photo (e.g. “beer”)…" style="flex:1;min-width:220px" onkeydown="if(event.key==='Enter')ptSearch()">
+          <input class="form-input" id="ptSearchInput" type="search" placeholder="Search photos, e.g. beer darwin sunset" style="flex:1;min-width:220px" onkeydown="if(event.key==='Enter')ptSearch()">
           <button class="btn btn-p" onclick="ptSearch()">Search all</button>
           <button class="btn btn-s" onclick="ptGoToRoot()">Library root</button>
           <button class="btn btn-s" onclick="ptRefreshIndex()" title="Rescans the whole library — use after tagging a big new batch of photos">↻ Refresh index</button>
+          <button class="btn btn-s" id="ptTagLibBtn" onclick="ptTagLibrary()" title="AI-tags every photo in the library that has no tags yet">Tag every untagged photo</button>
         </div>
         <div id="ptBreadcrumb" style="font-size:12px;color:var(--text3);margin-bottom:10px"></div>
         <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
@@ -7234,6 +7235,7 @@ function ptImageTile(item){
   return`<div class="card" id="pt-item-${item.id}" style="padding:8px">
     <a href="${link}" target="_blank" style="display:block;aspect-ratio:1;background:var(--surface2) url('${thumb.replace(/'/g,"%27")}') center/cover;border-radius:var(--radius-sm);margin-bottom:6px"></a>
     <div class="pt-name" style="font-size:11px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:4px" title="${escapeAttr(item.name)}">${escapeAttr(item.name)}</div>
+    ${ptMode==='search'&&item.path?`<div style="font-size:10px;color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:4px" title="${escapeAttr(item.path)}">${escapeAttr(item.path.replace(/^Digital Media library\/?/,'')||'Library root')}</div>`:''}
     <div class="pt-tags" style="font-size:10px;color:${tags?'var(--text3)':'var(--gold)'};min-height:26px;margin-bottom:6px;line-height:1.3">${tags?escapeAttr(tags):'Not tagged yet'}</div>
     <div style="display:flex;gap:6px">
       <button class="btn btn-s" style="flex:1;font-size:10px;padding:4px" onclick="ptTagOne('${item.id}')">${tags?'Re-tag':'Tag with AI'}</button>
@@ -7318,7 +7320,7 @@ async function ptTagOne(itemId){
     const item=ptCurrentItems.find(it=>it.id===itemId);
     const res=await fetch(PHOTO_TAGGING_BACKEND_URL,{
       method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-      body:JSON.stringify({driveId:DIGITAL_MEDIA_DRIVE_ID,itemId,name:item?.name||'',folderPath:ptCurrentFolderPath()})
+      body:JSON.stringify({driveId:DIGITAL_MEDIA_DRIVE_ID,itemId,name:item?.name||'',folderPath:ptCurrentFolderPath()||item?.path||''})
     });
     const result=await res.json().catch(()=>({}));
     if(!res.ok)throw new Error(result.error||`Photo tagger error (HTTP ${res.status})`);
@@ -7378,6 +7380,36 @@ async function ptTagAllUntaggedInFolder(){
   if(btn){btn.disabled=false;btn.style.display=failed?'':'none';}
 }
 
+// Tags every untagged photo in the library: shows them as results so progress is visible, asks
+// first with the count and a rough cost, and can be stopped (photos already tagged keep their tags).
+let ptLibraryRun=null;
+async function ptTagLibrary(){
+  const statusEl=document.getElementById('ptTagStatus'),btn=document.getElementById('ptTagLibBtn');
+  if(ptLibraryRun){ptLibraryRun.stop=true;btn.textContent='Stopping…';return;}
+  if(!PHOTO_TAGGING_BACKEND_URL){statusEl.textContent='AI tagging is off until the Azure photo tagger is connected.';statusEl.className='form-msg err';return;}
+  if(!ptFullIndex){const cached=ptLoadIndexCache();if(cached)ptFullIndex=cached.index;}
+  if(!ptFullIndex){
+    statusEl.textContent='Scanning the library first…';statusEl.className='form-msg';
+    try{ptFullIndex=await ptBuildFullIndex((n,f)=>{statusEl.textContent=`Scanning… ${n} folders checked, ${f} images found so far.`;});ptSaveIndexCache(ptFullIndex);}
+    catch(e){statusEl.textContent='Scan failed: '+e.message;statusEl.className='form-msg err';return;}
+  }
+  const untagged=ptFullIndex.filter(it=>!ptTagsOf(it));
+  if(!untagged.length){statusEl.textContent=`All ${ptFullIndex.length} photos are tagged. Use Refresh index after adding new ones.`;statusEl.className='form-msg ok';return;}
+  const cost=Math.max(1,Math.round(untagged.length*0.015));
+  if(!confirm(`Tag ${untagged.length} untagged photo${untagged.length===1?'':'s'} with AI?\n\nIt costs roughly 1 to 2 cents a photo on the Anthropic account (about $${cost} in all) and takes about ${Math.max(1,Math.round(untagged.length/60))} minute${untagged.length<120?'':'s'}. You can stop it at any time; photos already tagged keep their tags.`))return;
+  ptMode='search';ptRenderBreadcrumb();document.getElementById('ptFolders').innerHTML='';
+  const tagAllBtn=document.getElementById('ptTagAllBtn');if(tagAllBtn)tagAllBtn.style.display='none';
+  ptCurrentItems=untagged.slice();document.getElementById('ptImages').innerHTML=ptCurrentItems.map(ptImageTile).join('');
+  ptLibraryRun={stop:false};btn.textContent='Stop tagging';
+  let next=0,done=0,failed=0;
+  const worker=async()=>{while(next<untagged.length&&!ptLibraryRun.stop){const it=untagged[next++];const ok=await ptTagOne(it.id);done++;if(!ok)failed++;
+    statusEl.textContent=`Tagged ${done} of ${untagged.length}…${failed?` (${failed} failed)`:''}`;statusEl.className='form-msg';}};
+  await Promise.all(Array.from({length:Math.min(PT_TAG_CONCURRENCY,untagged.length)},worker));
+  const stopped=ptLibraryRun.stop;ptLibraryRun=null;btn.textContent='Tag every untagged photo';
+  statusEl.textContent=`${stopped?'Stopped. ':''}Tagged ${done-failed} of ${untagged.length}.${failed?` ${failed} failed: click Retry on those photos.`:''}${stopped||failed?' Run it again to carry on.':''}`;
+  statusEl.className=failed?'form-msg err':'form-msg ok';
+}
+
 // Walks the library one DEPTH LEVEL at a time, fetching every folder at that level in parallel
 // (capped at PT_SCAN_CONCURRENCY) instead of one folder at a time — with ~40+ folders in this
 // library, that was the actual source of the multi-minute scan time, not Graph itself being slow.
@@ -7401,7 +7433,7 @@ async function ptBuildFullIndex(onProgress){
         scanned++;
         items.forEach(it=>{
           if(it.folder)nextFrontier.push({id:it.id,path:folder.path+'/'+it.name});
-          else if(ptIsImage(it.name))index.push(ptNormalizeIndexItem(it));
+          else if(ptIsImage(it.name))index.push(ptNormalizeIndexItem(it,folder.path));
         });
       });
       if(onProgress)onProgress(scanned,index.length);
@@ -7413,15 +7445,16 @@ async function ptBuildFullIndex(onProgress){
 
 // Full Graph driveItem objects are too heavy (and too big for localStorage) to cache as-is — reduce
 // each to just what search/rendering actually use before it goes into ptFullIndex or the cache.
-function ptNormalizeIndexItem(it){
+function ptNormalizeIndexItem(it,path){
   return{
-    id:it.id,name:it.name,webUrl:it.webUrl||'',
+    id:it.id,name:it.name,webUrl:it.webUrl||'',path:path||'',
     thumb:it.thumbnails?.[0]?.large?.url||it.thumbnails?.[0]?.medium?.url||it.thumbnails?.[0]?.small?.url||'',
     tags:it.listItem?.fields?.AITags||''
   };
 }
 
-const PT_INDEX_CACHE_KEY='marlinHub_ptFullIndex_v1';
+// v2: entries carry their folder path, so folder names are searchable.
+const PT_INDEX_CACHE_KEY='marlinHub_ptFullIndex_v2';
 function ptSaveIndexCache(index){
   try{localStorage.setItem(PT_INDEX_CACHE_KEY,JSON.stringify({builtAt:Date.now(),index}));}
   catch(e){console.warn('Could not cache the photo index (localStorage full or unavailable):',e);}
@@ -7442,6 +7475,27 @@ async function ptRefreshIndex(){
   await ptSearch();
 }
 
+// Every word of the search must appear somewhere in the photo's tags, file name or folder
+// ("beer darwin sunset"); a word also matches its singular or plural. Best matches first: words
+// found in the AI tags count more than words only in the file or folder name.
+function ptWordForms(w){
+  const out=new Set([w]);
+  if(w.length>3&&w.endsWith('ies'))out.add(w.slice(0,-3)+'y');
+  else if(w.length>3&&w.endsWith('es'))out.add(w.slice(0,-2));
+  if(w.length>3&&w.endsWith('s'))out.add(w.slice(0,-1));else out.add(w+'s');
+  return[...out];
+}
+function ptMatch(index,q){
+  const words=String(q||'').toLowerCase().split(/[\s,]+/).filter(w=>w&&!['a','an','the','and','of','at','in','with','for'].includes(w));
+  if(!words.length)return index;
+  return index.map(it=>{
+    const tags=ptTagsOf(it).toLowerCase(),rest=`${it.name||''} ${it.path||''}`.toLowerCase().replace(/[_\-./]+/g,' ');
+    let score=0;
+    for(const w of words){const forms=ptWordForms(w);
+      if(forms.some(f=>tags.includes(f)))score+=2;else if(forms.some(f=>rest.includes(f)))score+=1;else return null;}
+    return{it,score};
+  }).filter(Boolean).sort((a,b)=>b.score-a.score).map(x=>x.it);
+}
 async function ptSearch(){
   const q=(document.getElementById('ptSearchInput').value||'').trim().toLowerCase();
   const statusEl=document.getElementById('ptTagStatus');
@@ -7472,7 +7526,7 @@ async function ptSearch(){
       return;
     }
   }
-  const matches=q?ptFullIndex.filter(it=>it.name.toLowerCase().includes(q)||ptTagsOf(it).toLowerCase().includes(q)):ptFullIndex;
+  const matches=ptMatch(ptFullIndex,q);
   if(statusEl){statusEl.textContent=`${matches.length} image${matches.length!==1?'s':''} match${matches.length===1?'es':''}.`;statusEl.className='form-msg ok';}
   imagesEl.innerHTML=matches.length?matches.map(ptImageTile).join(''):'<div style="padding:20px;text-align:center;color:var(--text3)">No matches.</div>';
   ptCurrentItems=matches;
@@ -7551,7 +7605,7 @@ async function searchEvPhotos(evId,presetQuery){
       ptFullIndex=cached?cached.index:await ptBuildFullIndex();
       if(!cached)ptSaveIndexCache(ptFullIndex);
     }
-    const matches=(q?ptFullIndex.filter(it=>it.name.toLowerCase().includes(q)||ptTagsOf(it).toLowerCase().includes(q)):ptFullIndex).slice(0,40);
+    const matches=ptMatch(ptFullIndex,q).slice(0,40);
     resultsEl.innerHTML=matches.length?matches.map(it=>{
       const thumb=it.thumb||it.thumbnails?.[0]?.medium?.url||it.thumbnails?.[0]?.small?.url||'';
       const picked=thumb.replace(/'/g,"\\'");
