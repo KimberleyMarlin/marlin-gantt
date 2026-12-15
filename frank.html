@@ -387,7 +387,7 @@
     </div>
     <div class="filters">
       <div><label for="aCard">Card</label><select id="aCard"></select></div>
-      <div><label for="aMonth">Statement month</label><select id="aMonth"></select></div>
+      <div><label for="aMonth">Statement month</label><select id="aMonth"></select><div class="hint">Lists the purchases filed under this month.</div></div>
       <div><label for="aFrom">Statement from</label><input id="aFrom" type="date"></div>
       <div><label for="aTo">Statement date</label><input id="aTo" type="date"></div>
     </div>
@@ -1693,7 +1693,10 @@ function accRows(){
   const card=$('aCard').value,from=$('aFrom').value,to=$('aTo').value;
   // With a statement loaded, purchases matched to it count even if logged a few days either side.
   const matchedIds=STATEMENT&&STATEMENT.card===card?new Set(matchStatement().matched.flatMap(p=>splitParts(p.item).map(x=>x.id))):new Set();
-  return ALL.filter(i=>{const f=i.fields,d=(f.PurchaseDate||'').slice(0,10);return matchedIds.has(i.id)||(f.Card||'')===card&&(!from||d>=from)&&(!to||d<=to);})
+  // With a statement month chosen, the form lists the purchases filed under that month (the Month on
+  // each purchase, which the Edit box can change); with other dates, those dated between them.
+  const k=$('aMonth').value;
+  return ALL.filter(i=>{const f=i.fields,d=(f.PurchaseDate||'').slice(0,10);return matchedIds.has(i.id)||(f.Card||'')===card&&(k?monthOf(f)===k:(!from||d>=from)&&(!to||d<=to));})
     .sort((a,b)=>String(a.fields.PurchaseDate).localeCompare(String(b.fields.PurchaseDate)));
 }
 function formRow(f){
