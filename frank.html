@@ -1024,6 +1024,8 @@ async function readReceipt(f){
     const filled=[];
     const put=(id,val)=>{const el=$(id);if(!val||el.value.trim()&&!(id==='date'&&el.value===todayISO()&&!el.dataset.touched))return;el.value=val;el.classList.add('auto');filled.push(id);};
     put('date',r.date);put('supplier',r.supplier);put('amount',r.total);put('invoice',r.invoiceNumber);put('purpose',r.description);
+    // The month follows the receipt's date unless it was chosen by hand.
+    if(filled.includes('date')){fillMonths($('month'),$('date').value,$('month').dataset.touched?$('month').value:'');fillActivities($('activity'),$('venue').value,$('date').value);}
     // The business named on the receipt beats the one remembered from last time, but not one chosen by hand.
     if(r.business&&VENUES.includes(r.business)&&!$('venue').dataset.touched&&$('venue').value!==r.business){$('venue').value=r.business;show('venueOther',false);$('venue').classList.add('auto');filled.push('venue');fillActivities($('activity'),r.business,$('date').value);}
     if(r.category&&!$('category').value&&CATEGORIES.includes(r.category)){$('category').value=r.category;$('category').classList.add('auto');filled.push('category');}
@@ -1402,6 +1404,27 @@ async function moveReceipt(fileId,month){
 }
 // Receipts saved by earlier versions of Frank, in 00. OS > Finance > Receipts.
 const inOldFolder=f=>{if(!f.ReceiptFileId)return false;let u=String(f.ReceiptLink||'');try{u=decodeURIComponent(u);}catch(e){}return u.includes('/'+OLD_RECEIPTS_FOLDER+'/');};
+// Purchases whose Month is the month they were logged in but not their purchase month: the Month
+// box used to stay on the current month when the date was read from the receipt.
+const wrongMonth=()=>ALL.filter(i=>{const f=i.fields,m=f.Month||'',pm=monthKey(f.PurchaseDate);return /^\d{4}-\d{2}$/.test(m)&&pm&&m!==pm&&m===monthKey(i.createdDateTime)&&f.Status!==SENT;});
+async function fixMonths(){
+  const items=wrongMonth();if(!items.length)return;
+  const btn=$('fixMonthBtn');if(btn){btn.disabled=true;btn.textContent='Moving…';}
+  let moved=0;const failed=[];
+  for(const i of items){
+    const f=i.fields,fields={Month:monthKey(f.PurchaseDate)};
+    try{
+      if(DEMO)Object.assign(f,fields);
+      else{
+        if(f.ReceiptFileId){const r=await moveReceipt(f.ReceiptFileId,fields.Month);if(r?.webUrl)fields.ReceiptLink=r.webUrl;}
+        await graph(`/sites/${SP_SITE}/lists/${listId}/items/${i.id}/fields`,{method:'PATCH',body:JSON.stringify(fields)});
+      }
+      moved++;
+    }catch(e){if(e.message==='Redirecting to sign in')return;console.warn('Fix month:',e);failed.push(`${f.Title} ${money(f.Amount)}${e.status===409?' (a file with the same name is already there)':''}`);}
+  }
+  status(`<strong>${moved} purchase${moved===1?'':'s'} moved to the purchase month</strong>Their receipts are in the right month folders now.${failed.length?` Not moved: ${esc(failed.join(', '))}.`:''}`,failed.length?'err':'ok');
+  if(DEMO)drawOutstanding();else loadAll();
+}
 async function moveOldReceipts(){
   const items=ALL.filter(i=>inOldFolder(i.fields));if(!items.length)return;
   const btn=$('moveOldBtn');if(btn){btn.disabled=true;btn.textContent='Moving…';}
@@ -1561,7 +1584,8 @@ function drawOutstanding(){
   ALL.filter(i=>i.fields.Status!==SENT).forEach(i=>{const f=i.fields,k=`${f.Card||'Card not recorded'}|${monthOf(f)}`;(groups[k]=groups[k]||[]).push(f);});
   const unsent=Object.entries(groups).sort((a,b)=>b[0].split('|')[1].localeCompare(a[0].split('|')[1]));
   let html='';
-  const old=ALL.filter(i=>inOldFolder(i.fields)).length;
+  const old=ALL.filter(i=>inOldFolder(i.fields)).length,wrong=wrongMonth();
+  if(wrong.length)html+=`<div class="todo"><h3>${wrong.length} purchase${wrong.length===1?' is':'s are'} filed under the wrong month</h3><p class="hint" style="margin-top:0">They were filed under the month they were logged in, not the month on the receipt: ${wrong.slice(0,6).map(i=>`${esc(i.fields.Title)} ${money(i.fields.Amount)} (${esc(fmtDate(i.fields.PurchaseDate))}, filed in ${esc(monthLabel(i.fields.Month))})`).join(', ')}${wrong.length>6?' and more':''}.</p><button type="button" class="secondary small" id="fixMonthBtn" onclick="fixMonths()">Move ${wrong.length===1?'it':'them'} to the purchase month</button></div>`;
   if(old)html+=`<div class="todo"><h3>${old} receipt${old===1?' is':'s are'} in the old folder</h3><p class="hint" style="margin-top:0">Earlier receipts were saved in 00. OS > Finance > Receipts. Receipts now go in 00. Marketing OS Files > Finance, in a folder for each month.</p><button type="button" class="secondary small" id="moveOldBtn" onclick="moveOldReceipts()">Move ${old===1?'it':'them'} to the new folders</button></div>`;
   html+=noReceipt.length?`<div class="todo"><h3>Receipts to add (${noReceipt.length})</h3>${noReceipt.map(i=>{const f=i.fields;return`<div class="item">
       <div class="what"><b>${esc(f.Title)}</b>, ${money(f.Amount)} · ${esc(fmtDate(f.PurchaseDate))} · ${esc(venueOf(f))}<div class="hint">${esc(f.Cardholder)}${f.Card?' · '+esc(f.Card):''}</div></div>
@@ -1575,6 +1599,10 @@ function drawOutstanding(){
 }
 function openAccounts(card,month){
   $('aCard').value=card;
+  // The form lists purchases by purchase date, so cover the dates of the purchases filed under this month.
+  const dates=ALL.filter(i=>i.fields.Status!==SENT&&(i.fields.Card||'Card not recorded')===card&&monthOf(i.fields)===month).map(i=>(i.fields.PurchaseDate||'').slice(0,10)).filter(Boolean).sort();
+  if(dates.length){const a=monthKey(dates[0]),b=monthKey(dates[dates.length-1]),[y,mo]=b.split('-').map(Number);
+    $('aFrom').value=`${a}-01`;$('aTo').value=`${b}-${String(new Date(y,mo,0).getDate()).padStart(2,'0')}`;go('accounts');drawAccounts();return;}
   if(month){const[y,mo]=month.split('-').map(Number);const last=new Date(y,mo,0).getDate();$('aFrom').value=`${month}-01`;$('aTo').value=`${month}-${String(last).padStart(2,'0')}`;}
   go('accounts');drawAccounts();
 }
@@ -1951,7 +1979,7 @@ function drawMatch(){
 function logFromStatement(li){
   const l=STATEMENT.lines[li];
   go('');newEntry();
-  $('date').value=l.date;$('date').dataset.touched='1';
+  $('date').value=l.date;$('date').dataset.touched='1';fillMonths($('month'),l.date,'');
   $('supplier').value=guessSupplier(l.description);
   $('amount').value=Number(l.amount).toFixed(2);autoGst();
   if([...$('card').options].some(o=>o.value===STATEMENT.card)){$('card').value=STATEMENT.card;show('newCard',false);}
