@@ -7202,7 +7202,7 @@ async function ptLoadFolder(){
   const tagAllBtn=document.getElementById('ptTagAllBtn');
   ptRenderBreadcrumb();
   if(statusEl){statusEl.textContent='Loading…';statusEl.className='form-msg';}
-  foldersEl.innerHTML='';imagesEl.innerHTML='';
+  foldersEl.innerHTML='';imagesEl.innerHTML='';document.getElementById('ptMore')?.remove();
   try{
     const token=await getToken();
     const here=ptFolderStack[ptFolderStack.length-1];
@@ -7238,7 +7238,7 @@ function ptImageTile(item){
   const picked=ptSelected.has(item.id);
   return`<div class="card" id="pt-item-${item.id}" style="padding:8px;position:relative${picked?';outline:2px solid var(--accent)':''}">
     <label style="position:absolute;top:12px;left:12px;z-index:2;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:2px 6px;font-size:10px;display:flex;gap:4px;align-items:center;cursor:pointer"><input type="checkbox" style="margin:0" ${picked?'checked':''} onchange="ptPick('${item.id}',this.checked)">Pick</label>
-    <a href="${link}" target="_blank" style="display:block;aspect-ratio:1;background:var(--surface2) url('${thumb.replace(/'/g,"%27")}') center/cover;border-radius:var(--radius-sm);margin-bottom:6px"></a>
+    <a href="${link}" target="_blank" ${thumb||PT_THUMBS.has(item.id)?'':`data-thumb-for="${item.id}"`} style="display:block;aspect-ratio:1;background:var(--surface2) ${thumb||PT_THUMBS.get(item.id)?`url('${(thumb||PT_THUMBS.get(item.id)).replace(/'/g,"%27")}')`:''} center/cover;border-radius:var(--radius-sm);margin-bottom:6px"></a>
     <div class="pt-name" style="font-size:11px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:4px" title="${escapeAttr(item.name)}">${escapeAttr(item.name)}</div>
     ${ptMode==='search'&&item.path?`<div style="font-size:10px;color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:4px" title="${escapeAttr(item.path)}">${escapeAttr(item.path.replace(/^Digital Media library\/?/,'')||'Library root')}</div>`:''}
     <div class="pt-tags" style="font-size:10px;color:${tags?'var(--text3)':'var(--gold)'};min-height:26px;margin-bottom:6px;line-height:1.3">${tags?escapeAttr(tags):'Not tagged yet'}</div>
@@ -7361,7 +7361,7 @@ async function ptTagOne(itemId){
 
 // Tags up to PT_TAG_CONCURRENCY photos at once — each one is a separate AI call, so running a few
 // in parallel cuts a folder's wait several-fold without tripping rate limits.
-const PT_TAG_CONCURRENCY=3;
+const PT_TAG_CONCURRENCY=5;
 async function ptTagAllUntaggedInFolder(){
   const statusEl=document.getElementById('ptTagStatus');
   const untagged=ptCurrentItems.filter(it=>!it.folder&&ptIsImage(it.name)&&!ptTagsOf(it));
@@ -7404,7 +7404,7 @@ async function ptTagLibrary(){
   if(!confirm(`Tag ${untagged.length} untagged photo${untagged.length===1?'':'s'} with AI?\n\nIt costs roughly 1 to 2 cents a photo on the Anthropic account (about $${cost} in all) and takes about ${Math.max(1,Math.round(untagged.length/60))} minute${untagged.length<120?'':'s'}. You can stop it at any time; photos already tagged keep their tags.`))return;
   ptMode='search';ptRenderBreadcrumb();document.getElementById('ptFolders').innerHTML='';
   const tagAllBtn=document.getElementById('ptTagAllBtn');if(tagAllBtn)tagAllBtn.style.display='none';
-  ptCurrentItems=untagged.slice();document.getElementById('ptImages').innerHTML=ptCurrentItems.map(ptImageTile).join('');
+  ptCurrentItems=untagged.slice();ptRenderResults(ptCurrentItems);
   ptLibraryRun={stop:false};btn.textContent='Stop tagging';
   let next=0,done=0,failed=0;
   const worker=async()=>{while(next<untagged.length&&!ptLibraryRun.stop){const it=untagged[next++];const ok=await ptTagOne(it.id);done++;if(!ok)failed++;
@@ -7419,7 +7419,34 @@ async function ptTagLibrary(){
 // (capped at PT_SCAN_CONCURRENCY) instead of one folder at a time — with ~40+ folders in this
 // library, that was the actual source of the multi-minute scan time, not Graph itself being slow.
 const PT_SCAN_CONCURRENCY=6;
+// Fast index: the library's own SharePoint list returns every file with its folder and AITags in a
+// few large pages, instead of opening each folder in turn. Thumbnails are fetched later, only for the
+// photos on screen. Falls back to the folder walk if the list can't be read.
 async function ptBuildFullIndex(onProgress){
+  try{return await ptBuildIndexFromList(onProgress);}
+  catch(e){console.warn('Fast photo index failed, walking folders instead:',e);return ptBuildIndexByFolders(onProgress);}
+}
+async function ptBuildIndexFromList(onProgress){
+  const token=await getToken(),index=[];
+  let next=`${PT_DRIVE_BASE()}/list/items?$top=999&$expand=fields($select=FileLeafRef,FileRef,AITags),driveItem($select=id,name,webUrl,file,size)`,pages=0;
+  while(next&&pages<200){
+    const res=await fetchWithRetry(next,{headers:{Authorization:'Bearer '+token}});
+    if(!res.ok)throw new Error('HTTP '+res.status);
+    const data=await res.json();
+    for(const li of data.value||[]){
+      const f=li.fields||{},d=li.driveItem||{},name=d.name||f.FileLeafRef||'';
+      if(!d.id||!d.file||!ptIsImage(name))continue;
+      // FileRef: /sites/<site>/<library>/<folders>/<file>  ->  "Digital Media library/<folders>"
+      const parts=decodeURIComponent(String(f.FileRef||'')).split('/').filter(Boolean);
+      const folders=parts[0]==='sites'?parts.slice(3,-1):parts.slice(1,-1);
+      index.push({id:d.id,name,webUrl:d.webUrl||'',path:['Digital Media library',...folders].join('/'),thumb:'',tags:f.AITags||'',size:d.size||0,hash:d.file?.hashes?.quickXorHash||d.file?.hashes?.sha256Hash||''});
+    }
+    pages++;next=data['@odata.nextLink']||'';
+    if(onProgress)onProgress(pages,index.length);
+  }
+  return index;
+}
+async function ptBuildIndexByFolders(onProgress){
   const token=await getToken();
   const index=[];
   let frontier=[{id:'root',path:'Digital Media library'}];
@@ -7453,13 +7480,13 @@ async function ptBuildFullIndex(onProgress){
 function ptNormalizeIndexItem(it,path){
   return{
     id:it.id,name:it.name,webUrl:it.webUrl||'',path:path||'',
-    thumb:it.thumbnails?.[0]?.large?.url||it.thumbnails?.[0]?.medium?.url||it.thumbnails?.[0]?.small?.url||'',
+    thumb:'',
     tags:it.listItem?.fields?.AITags||''
   };
 }
 
 // v2: entries carry their folder path, so folder names are searchable.
-const PT_INDEX_CACHE_KEY='marlinHub_ptFullIndex_v2';
+const PT_INDEX_CACHE_KEY='marlinHub_ptFullIndex_v3';
 function ptSaveIndexCache(index){
   try{localStorage.setItem(PT_INDEX_CACHE_KEY,JSON.stringify({builtAt:Date.now(),index}));}
   catch(e){console.warn('Could not cache the photo index (localStorage full or unavailable):',e);}
@@ -7478,6 +7505,49 @@ async function ptRefreshIndex(){
   ptFullIndex=null;
   localStorage.removeItem(PT_INDEX_CACHE_KEY);
   await ptSearch();
+}
+
+// ── Speed: results show 60 at a time, and thumbnails load only for photos scrolled into view, 20 per
+// Graph $batch request. Thumbnail links expire, so they're kept for this visit only.
+const PT_PAGE=60,PT_THUMBS=new Map();let ptShown=0,ptThumbObserver=null,ptThumbQueue=new Set(),ptThumbTimer=null;
+function ptRenderResults(list,more){
+  const el=document.getElementById('ptImages');
+  if(!more){ptShown=0;el.innerHTML='';}
+  const slice=list.slice(ptShown,ptShown+PT_PAGE);ptShown+=slice.length;
+  document.getElementById('ptMore')?.remove();
+  el.insertAdjacentHTML('beforeend',slice.map(ptImageTile).join(''));
+  if(ptShown<list.length)el.insertAdjacentHTML('afterend',`<div id="ptMore" style="text-align:center;margin:14px 0"><button type="button" class="btn btn-s" onclick="ptRenderResults(ptCurrentItems,true)">Show ${Math.min(PT_PAGE,list.length-ptShown)} more (${list.length-ptShown} left)</button></div>`);
+  ptObserveThumbs();
+}
+function ptObserveThumbs(){
+  if(!ptThumbObserver)ptThumbObserver=new IntersectionObserver(entries=>{
+    entries.forEach(e=>{if(e.isIntersecting){ptThumbQueue.add(e.target.dataset.thumbFor);ptThumbObserver.unobserve(e.target);}});
+    clearTimeout(ptThumbTimer);ptThumbTimer=setTimeout(ptFlushThumbs,60);
+  },{rootMargin:'300px'});
+  document.querySelectorAll('#ptImages a[data-thumb-for]').forEach(a=>ptThumbObserver.observe(a));
+}
+// Thumbnail links for these photos, 20 per Graph $batch request; kept in PT_THUMBS for this visit.
+async function ptThumbsFor(ids){
+  const need=ids.filter(id=>!PT_THUMBS.has(id));
+  if(need.length){
+    const token=await getToken();
+    for(let i=0;i<need.length;i+=20){
+      const chunk=need.slice(i,i+20);
+      try{
+        const res=await fetch('https://graph.microsoft.com/v1.0/$batch',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+          body:JSON.stringify({requests:chunk.map((id,n)=>({id:String(n),method:'GET',url:`/sites/${SP_SITE}/drives/${DIGITAL_MEDIA_DRIVE_ID}/items/${id}/thumbnails?$select=medium,large`}))})});
+        const data=await res.json();
+        (data.responses||[]).forEach(r=>{const t=r.body?.value?.[0],url=t?.medium?.url||t?.large?.url||'';if(url)PT_THUMBS.set(chunk[Number(r.id)],url);});
+      }catch(e){console.warn('Thumbnails:',e);}
+    }
+  }
+  return PT_THUMBS;
+}
+async function ptFlushThumbs(){
+  const ids=[...ptThumbQueue];ptThumbQueue.clear();if(!ids.length)return;
+  await ptThumbsFor(ids);
+  ids.forEach(id=>{const url=PT_THUMBS.get(id),a=document.querySelector(`#ptImages a[data-thumb-for="${id}"]`);
+    if(url&&a){a.style.backgroundImage=`url('${url.replace(/'/g,"%27")}')`;a.removeAttribute('data-thumb-for');}});
 }
 
 // ── Filter buttons: narrow results by the AI tags (venue, scene, people, setting, mood), one choice
@@ -7519,7 +7589,7 @@ function ptPick(id,on){
   const tile=document.getElementById('pt-item-'+id);if(tile)tile.style.outline=on?'2px solid var(--accent)':'';
   ptRenderSelBar();
 }
-function ptPickAll(){ptCurrentItems.filter(it=>!it.folder&&ptIsImage(it.name)).forEach(it=>ptSelected.set(it.id,{id:it.id,name:it.name,webUrl:it.webUrl||''}));document.getElementById('ptImages').innerHTML=ptCurrentItems.filter(it=>!it.folder&&ptIsImage(it.name)).map(ptImageTile).join('');ptRenderSelBar();}
+function ptPickAll(){ptCurrentItems.filter(it=>!it.folder&&ptIsImage(it.name)).forEach(it=>ptSelected.set(it.id,{id:it.id,name:it.name,webUrl:it.webUrl||''}));document.querySelectorAll('#ptImages input[type=checkbox]').forEach(c=>{c.checked=true;c.closest('.card').style.outline='2px solid var(--accent)';});ptRenderSelBar();}
 function ptClearPicks(){ptSelected.clear();document.querySelectorAll('#ptImages input[type=checkbox]').forEach(c=>{c.checked=false;c.closest('.card').style.outline='';});ptRenderSelBar();}
 function ptRenderSelBar(){
   const bar=document.getElementById('ptSelBar');if(!bar)return;
@@ -7606,7 +7676,7 @@ async function ptSearch(){
     if(statusEl){statusEl.textContent='Scanning the whole library the first time \u2014 this can take a minute, later searches are instant…';statusEl.className='form-msg';}
     try{
       ptFullIndex=await ptBuildFullIndex((scanned,found)=>{
-        if(statusEl)statusEl.textContent=`Scanning\u2026 ${scanned} folders checked, ${found} images found so far.`;
+        if(statusEl)statusEl.textContent=`Reading the library\u2026 ${found} photos found so far.`;
       });
       ptSaveIndexCache(ptFullIndex);
     }catch(e){
@@ -7618,7 +7688,7 @@ async function ptSearch(){
   ptRenderFilters(words);
   if(statusEl){statusEl.textContent=`${matches.length} image${matches.length!==1?'s':''} match${matches.length===1?'es':''}.`;statusEl.className='form-msg ok';}
   ptCurrentItems=matches;
-  imagesEl.innerHTML=matches.length?matches.map(ptImageTile).join(''):'<div style="padding:20px;text-align:center;color:var(--text3)">No matches.</div>';
+  if(matches.length)ptRenderResults(matches);else{document.getElementById('ptMore')?.remove();imagesEl.innerHTML='<div style="padding:20px;text-align:center;color:var(--text3)">No matches.</div>';}
   ptRenderSelBar();
 }
 
@@ -7696,8 +7766,9 @@ async function searchEvPhotos(evId,presetQuery){
       if(!cached)ptSaveIndexCache(ptFullIndex);
     }
     const matches=ptMatch(ptFullIndex,q).slice(0,40);
+    await ptThumbsFor(matches.map(it=>it.id));
     resultsEl.innerHTML=matches.length?matches.map(it=>{
-      const thumb=it.thumb||it.thumbnails?.[0]?.medium?.url||it.thumbnails?.[0]?.small?.url||'';
+      const thumb=it.thumb||PT_THUMBS.get(it.id)||it.thumbnails?.[0]?.medium?.url||it.thumbnails?.[0]?.small?.url||'';
       const picked=thumb.replace(/'/g,"\\'");
       return`<div style="cursor:pointer" onclick="pickEvPhoto(${evId},'${picked}','${DIGITAL_MEDIA_DRIVE_ID}','${it.id}')" title="${escapeAttr(it.name)}${ptTagsOf(it)?' — '+escapeAttr(ptTagsOf(it)):''}"><div style="aspect-ratio:1;background:var(--surface2) url('${thumb.replace(/'/g,"%27")}') center/cover;border-radius:var(--radius-sm);border:1px solid var(--border)"></div></div>`;
     }).join(''):'<div style="grid-column:1/-1;font-size:11px;color:var(--text3);padding:10px">No matches — tag photos in Photo Tagging first, or try a different word.</div>';
