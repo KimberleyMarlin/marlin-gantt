@@ -387,10 +387,11 @@
     </div>
     <div class="filters">
       <div><label for="aCard">Card</label><select id="aCard"></select></div>
-      <div><label for="aMonth">Statement month</label><select id="aMonth"></select></div>
+      <div><label for="aMonth">Statement month</label><select id="aMonth"></select><div class="hint">Lists the purchases filed under this month.</div></div>
       <div><label for="aFrom">Statement from</label><input id="aFrom" type="date"></div>
       <div><label for="aTo">Statement date</label><input id="aTo" type="date"></div>
     </div>
+    <div id="refileBox"></div>
     <div class="formhead" id="aHead"></div>
     <div id="matchBox" class="hidden"></div>
     <div class="scroll"><table class="sheet" id="aSheet"></table></div>
@@ -1622,11 +1623,11 @@ function drawOutstanding(){
   $('outstanding').innerHTML=html;
 }
 // Statements close on the 29th (the 28th in a short February). A statement month runs from the
-// day after the previous closing date to its own closing date, e.g. 30 Oct to 29 Nov.
+// previous closing date to its own, e.g. 29 Oct to 29 Nov, as on the card statement.
 const STATEMENT_DAY=29;
 const isoDate=x=>`${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`;
 function closeOf(k){const[y,m]=k.split('-').map(Number);return isoDate(new Date(y,m-1,Math.min(STATEMENT_DAY,new Date(y,m,0).getDate())));}
-const periodOf=k=>({from:addDays(closeOf(shiftMonth(k,-1)),1),to:closeOf(k)});
+const periodOf=k=>({from:closeOf(shiftMonth(k,-1)),to:closeOf(k)});
 // The statement a purchase date falls in.
 const stmtMonthOf=d=>{const k=monthKey(d);return d>closeOf(k)?shiftMonth(k,1):k;};
 // The latest statement that has closed.
@@ -1641,10 +1642,8 @@ function fillStmtMonths(){
 function setStmtMonth(k){const p=periodOf(k);$('aFrom').value=p.from;$('aTo').value=p.to;fillStmtMonths();}
 function openAccounts(card,month){
   $('aCard').value=card;
-  // Open on the statement of the latest purchase filed under this month, stretched back to its earliest one.
-  const dates=ALL.filter(i=>i.fields.Status!==SENT&&(i.fields.Card||'Card not recorded')===card&&monthOf(i.fields)===month).map(i=>(i.fields.PurchaseDate||'').slice(0,10)).filter(Boolean).sort();
-  setStmtMonth(dates.length?stmtMonthOf(dates[dates.length-1]):month);
-  if(dates.length&&dates[0]<$('aFrom').value){$('aFrom').value=dates[0];fillStmtMonths();}
+  // The form lists the purchases filed under the statement month, so open on that month.
+  setStmtMonth(month);
   go('accounts');drawAccounts();
 }
 // Add a receipt to a purchase that was logged without one.
@@ -1677,7 +1676,7 @@ function renderAccounts(){
   // Default: the latest statement that has closed.
   if(!$('aTo').value)setStmtMonth(lastClosed());
   if(!accWired){['aCard','aFrom','aTo','aStatement'].forEach(id=>$(id).addEventListener('input',drawAccounts));
-    ['aFrom','aTo'].forEach(id=>$(id).addEventListener('change',fillStmtMonths));
+    ['aFrom','aTo'].forEach(id=>$(id).addEventListener('change',()=>{fillStmtMonths();drawAccounts();}));
     $('aMonth').addEventListener('change',()=>{if($('aMonth').value){setStmtMonth($('aMonth').value);drawAccounts();}});accWired=true;}
   const open=JSON.parse(sessionStorage.getItem('frank.open')||'null');
   if(open){
@@ -1693,7 +1692,10 @@ function accRows(){
   const card=$('aCard').value,from=$('aFrom').value,to=$('aTo').value;
   // With a statement loaded, purchases matched to it count even if logged a few days either side.
   const matchedIds=STATEMENT&&STATEMENT.card===card?new Set(matchStatement().matched.flatMap(p=>splitParts(p.item).map(x=>x.id))):new Set();
-  return ALL.filter(i=>{const f=i.fields,d=(f.PurchaseDate||'').slice(0,10);return matchedIds.has(i.id)||(f.Card||'')===card&&(!from||d>=from)&&(!to||d<=to);})
+  // With a statement month chosen, the form lists the purchases filed under that month (the Month on
+  // each purchase, which the Edit box can change); with other dates, those dated between them.
+  const k=$('aMonth').value;
+  return ALL.filter(i=>{const f=i.fields,d=(f.PurchaseDate||'').slice(0,10);return matchedIds.has(i.id)||(f.Card||'')===card&&(k?monthOf(f)===k:(!from||d>=from)&&(!to||d<=to));})
     .sort((a,b)=>String(a.fields.PurchaseDate).localeCompare(String(b.fields.PurchaseDate)));
 }
 function formRow(f){
@@ -1727,7 +1729,40 @@ function drawAccounts(){
     $('aBalanceNote').textContent=Math.abs(bal)<0.005?'Balanced: the log matches the statement.':bal>0?'The statement is higher: a purchase may not be logged yet.':'The log is higher: a purchase may be on another statement.';
   }else{$('aBalance').textContent='–';$('aBalance').className='v';$('aBalanceNote').textContent='Enter the statement amount to check it.';}
   $('accMsg').innerHTML='';
+  drawRefile();
   drawMatch();
+}
+// With a statement month chosen: purchases on this card dated in its period (29th to 29th) but filed
+// under another month, with a button to file them all under the statement month.
+function refileItems(){
+  const k=$('aMonth').value;if(!k)return[];
+  const p=periodOf(k),card=$('aCard').value;
+  return ALL.filter(i=>{const f=i.fields,d=(f.PurchaseDate||'').slice(0,10);return(f.Card||'')===card&&d>=p.from&&d<=p.to&&monthOf(f)!==k&&f.Status!==SENT;});
+}
+function drawRefile(){
+  const items=refileItems(),k=$('aMonth').value,box=$('refileBox');
+  if(!items.length){box.innerHTML='';return;}
+  box.innerHTML=`<div class="todo"><h3>${items.length} purchase${items.length===1?' is':'s are'} dated in this statement but filed under another month</h3>
+    <p class="hint" style="margin:0 0 var(--space-2)">${items.slice(0,8).map(i=>`${esc(i.fields.Title)} ${money(i.fields.Amount)} (${esc(fmtDate(i.fields.PurchaseDate))}, filed in ${esc(monthLabel(monthOf(i.fields)))})`).join(', ')}${items.length>8?' and more':''}.</p>
+    <button type="button" class="secondary small" id="refileBtn" onclick="refile()">File ${items.length===1?'it':'them all'} under ${esc(monthLabel(k))}</button></div>`;
+}
+async function refile(){
+  const items=refileItems(),k=$('aMonth').value;if(!items.length)return;
+  const btn=$('refileBtn');btn.disabled=true;btn.textContent='Moving…';
+  let moved=0;const failed=[];
+  for(const i of items){
+    const f=i.fields,fields={Month:k};
+    try{
+      if(DEMO)Object.assign(f,fields);
+      else{
+        if(f.ReceiptFileId){const r=await moveReceipt(f.ReceiptFileId,k);if(r?.webUrl)fields.ReceiptLink=r.webUrl;}
+        await graph(`/sites/${SP_SITE}/lists/${listId}/items/${i.id}/fields`,{method:'PATCH',body:JSON.stringify(fields)});
+      }
+      moved++;
+    }catch(e){if(e.message==='Redirecting to sign in')return;console.warn('Refile:',e);failed.push(`${f.Title} ${money(f.Amount)}${e.status===409?' (a file with the same name is already there)':''}`);}
+  }
+  await loadAll();
+  accMsg(`<strong>${moved} purchase${moved===1?'':'s'} filed under ${esc(monthLabel(k))}</strong>Their receipts are in the ${esc(monthLabel(k))} folder.${failed.length?` Not moved: ${esc(failed.join(', '))}.`:''}`,failed.length?'err':'ok');
 }
 function accMsg(html,kind='ok'){$('accMsg').innerHTML=`<div class="msg ${kind}">${html}</div>`;}
 const auDate=iso=>iso?iso.split('-').reverse().join('/'):'';
@@ -1930,6 +1965,7 @@ function useStatement(st,fileName){
   renderAccounts();
   // From the day after the previous closing date, or the first charge if that is earlier.
   const pf=periodOf(stmtMonthOf(STATEMENT.date)).from;if(STATEMENT.from>pf)STATEMENT.from=pf;
+  $('aMonth').value='';
   $('aCard').value=card;$('aFrom').value=STATEMENT.from;$('aTo').value=STATEMENT.date;$('aStatement').value=total;fillStmtMonths();
   drawAccounts();
   stmtNote(`<strong>Statement read: ${esc(card)}, ${esc(fmtDate(STATEMENT.date))}</strong>${charges.length} charges, total ${money(total)}.${st.skipped?` ${st.skipped} line${st.skipped===1?'':'s'} couldn't be read: check them against the PDF.`:''} The check is below.`,'ok');
