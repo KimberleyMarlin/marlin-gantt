@@ -117,6 +117,7 @@
   .recon .v{font:800 22px/1.1 var(--font-sans);color:var(--ink-brand);font-variant-numeric:tabular-nums;margin-top:6px}
   .recon .v.att{color:var(--attention)}
   .recon .v.pos{color:var(--positive)}
+  .bthumb.none{font-size:11px;text-align:center;color:var(--ink-muted);cursor:default}
   .actions{display:flex;flex-wrap:wrap;gap:var(--space-2);margin:var(--space-4) 0}
   .emailrow{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--space-2);margin:0 0 var(--space-4)}
   .emailrow>div{flex:1 1 240px;max-width:360px}
@@ -399,6 +400,7 @@
       <button type="button" class="secondary" onclick="downloadCsv()">Download CSV</button>
       <button type="button" class="secondary" onclick="downloadXlsx()">Download Excel form</button>
       <button type="button" class="secondary" onclick="downloadPdf()">Download PDF</button>
+      <button type="button" class="secondary" onclick="openSharePoint()">Open in SharePoint</button>
       <button type="button" class="secondary" onclick="markSent()">Mark as sent to accounts</button>
     </div>
     <div class="emailrow">
@@ -800,10 +802,11 @@ async function loadActivities(){
     const items=[];
     let next=`${GRAPH}/sites/${SP_SITE}/lists/${OS_ACTIVITIES_LIST}/items?$expand=fields($select=Title,Start,End,Venue,BudgetAllocated,Status)&$top=999`;
     while(next){const r=await graph(next);items.push(...r.value);next=r['@odata.nextLink'];}
-    ACTIVITIES=items.map(i=>{const f=i.fields||{};return{id:String(i.id),title:f.Title||'Untitled',start:String(f.Start||'').slice(0,10),end:String(f.End||f.Start||'').slice(0,10),venue:String(f.Venue||'').trim(),budget:Number(f.BudgetAllocated)||0,status:f.Status||''};})
+    ACTIVITIES=items.map(i=>{const f=i.fields||{};return{id:String(i.id),title:f.Title||'Untitled',start:String(f.Start||f.End||'').slice(0,10),end:String(f.End||f.Start||'').slice(0,10),venue:String(f.Venue||'').trim(),budget:Number(f.BudgetAllocated)||0,status:f.Status||''};})
       .filter(a=>a.start&&a.status!=='Cancelled');
   }catch(e){console.warn('Activities:',e);ACTIVITIES=[];}
   show('activityField',ACTIVITIES.length>0);
+  document.querySelectorAll('.actq').forEach(el=>el.placeholder=actPlaceholder());
   fillActivities($('activity'),$('venue').value,$('date').value);
   if(listId||DEMO)drawSheet();
 }
@@ -835,6 +838,12 @@ function fillActivities(el,business,date,want,query){
     +(rest.length?`<optgroup label="Other businesses">${rest.map(opt).join('')}</optgroup>`:'');
   if(cur&&![...el.options].some(o=>o.value===cur)){const a=ACTIVITIES.find(x=>x.id===cur);if(a)el.insertAdjacentHTML('beforeend',opt(a));}
   el.value=cur||'';
+}
+// Says how many activities Frank can see and how far back they go, so a missing one is easy to spot.
+function actPlaceholder(){
+  if(!ACTIVITIES?.length)return 'Search activities, e.g. NYE or Darwin';
+  const oldest=ACTIVITIES.reduce((m,a)=>a.start<m?a.start:m,ACTIVITIES[0].start);
+  return `Search ${ACTIVITIES.length} activities, back to ${fmtDate(oldest)}`;
 }
 const activityTitle=id=>ACTIVITIES?.find(a=>a.id===String(id))?.title||'';
 function openLink(id){
@@ -1057,7 +1066,7 @@ function openBulk(){
   show('form',false);show('saved',false);show('bulk');window.scrollTo({top:0});
 }
 function closeBulk(){
-  if(BULK.some(r=>r.status!=='saved')&&!confirm('Leave without saving these receipts?'))return;
+  if(BULK.some(r=>r.status!=='saved')&&!confirm('Leave without saving these?'))return;
   BULK.forEach(r=>r.url&&URL.revokeObjectURL(r.url));BULK=[];$('bRows').innerHTML='';$('bMsg').innerHTML='';
   show('bulk',false);newEntry();
 }
@@ -1068,8 +1077,8 @@ async function addBulkFiles(files){
   for(const f0 of ok.slice(0,Math.max(0,room))){
     const f=isImage(f0)?await shrinkImage(f0):f0;
     const r={id:++bulkN,file:f,name:f0.name,url:isImage(f)?URL.createObjectURL(f):'',status:'reading',note:'Reading…',
-      f:{date:'',supplier:'',amount:'',gst:'',invoice:'',venue:$('bVenue').value,category:'',purpose:''},action:'new',matches:[]};
-    BULK.push(r);$('bRows').insertAdjacentHTML('beforeend',bulkRowHtml(r));bulkQueue.push(r);
+      f:{date:'',supplier:'',amount:'',gst:'',invoice:'',venue:$('bVenue').value,category:'',purpose:'',activity:''},action:'new',matches:[]};
+    BULK.push(r);$('bRows').insertAdjacentHTML('beforeend',bulkRowHtml(r));bulkActs(r.id);bulkQueue.push(r);
   }
   if(ok.length>room)bulkMsg('Up to 30 receipts at a time: save these, then add the rest.','info');
   pumpBulk();bulkButton();
@@ -1115,24 +1124,28 @@ function bulkRowHtml(r){
   const acts=[['new','Save as a new purchase'],...r.matches.map(i=>['attach:'+i.id,`Attach to ${i.fields.Title}, ${money(i.fields.Amount)}, ${fmtDate(i.fields.PurchaseDate)} (no receipt yet)`]),...(r.dup?[['skip',`Skip: already in the log (${r.dup.fields.Title}, ${money(r.dup.fields.Amount)}, ${fmtDate(r.dup.fields.PurchaseDate)})`]]:[['skip','Skip this one']])];
   const attaching=r.action.startsWith('attach:');
   return`<div class="brow ${cls}" id="br-${r.id}">
-    <div class="bhead"><div class="bthumb" onclick="bulkView(${r.id})" title="View">${r.url?`<img alt="" src="${r.url}">`:'PDF'}</div>
+    <div class="bhead">${r.file?`<div class="bthumb" onclick="bulkView(${r.id})" title="View">${r.url?`<img alt="" src="${r.url}">`:'PDF'}</div>`:'<div class="bthumb none">No receipt yet</div>'}
       <div style="flex:1;min-width:0"><div class="name" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.name)}</div><div class="hint">${r.error?`<span class="flag">${esc(r.error)}</span>`:esc(r.note)}</div></div>
       ${r.status==='saved'?'':`<button type="button" class="rlink del" onclick="bulkRemove(${r.id})">Remove</button>`}</div>
     ${r.status==='saved'||r.status==='reading'?'':`<div class="bgrid">
       <div class="field full"><label>What to do</label><select onchange="bulkSet(${r.id},'action',this.value)">${acts.map(([v,l])=>`<option value="${esc(v)}"${v===r.action?' selected':''}>${esc(l)}</option>`).join('')}</select></div>
       ${attaching||r.action==='skip'?'':inp('date','Date','type="date"')+inp('amount','Total paid','inputmode="decimal"')+inp('gst','GST','inputmode="decimal"')+inp('invoice','Invoice number')+inp('supplier','Supplier')
-        +sel('venue','Business',BUSINESSES.filter(b=>b[0]!=='Other'))+sel('category','Category',CATEGORIES.map(c=>[c]))+inp('purpose','Purpose')}
+        +sel('venue','Business',BUSINESSES.filter(b=>b[0]!=='Other'))+sel('category','Category',CATEGORIES.map(c=>[c]))+inp('purpose','Purpose')
+        +(ACTIVITIES?.length?`<div class="field full"><label>Marlin OS activity</label><input type="search" class="actq" id="bAct${r.id}Q" placeholder="${esc(actPlaceholder())}" aria-label="Search activities" oninput="bulkActs(${r.id})"><select id="bAct${r.id}" onchange="bulkSet(${r.id},'activity',this.value)"></select></div>`:'')}
     </div>`}
   </div>`;
 }
-function redrawBulkRow(r){const el=$('br-'+r.id);if(el)el.outerHTML=bulkRowHtml(r);}
+function redrawBulkRow(r){const el=$('br-'+r.id);if(el)el.outerHTML=bulkRowHtml(r);bulkActs(r.id);}
+// Fills a bulk row's activity list for its business and date, keeping the search text.
+function bulkActs(id){const r=BULK.find(x=>x.id===id),el=$('bAct'+id);if(!r||!el)return;fillActivities(el,r.f.venue,r.f.date,r.f.activity);}
 function bulkSet(id,k,v){
   const r=BULK.find(x=>x.id===id);if(!r)return;
   if(k==='action'){r.action=v;r.error='';redrawBulkRow(r);bulkButton();return;}
   r.f[k]=v;if(k==='venue')r.touchedVenue=true;
   if(k==='amount'&&!r.gstTouched){const a=parseMoney(v);r.f.gst=isNaN(a)?'':(Math.round(a/11*100)/100).toFixed(2);const g=document.querySelector(`#br-${id} [data-k="gst"]`);if(g)g.value=r.f.gst;}
   if(k==='gst')r.gstTouched=true;
-  if(k==='date'||k==='amount'||k==='supplier'){const before=r.matches.map(i=>i.id).join()+'|'+!!r.dup;bulkMatch(r);if(before!==r.matches.map(i=>i.id).join()+'|'+!!r.dup)redrawBulkRow(r);}
+  if((k==='venue'||k==='date')&&!r.f.activity)bulkActs(id);
+  if(r.file&&(k==='date'||k==='amount'||k==='supplier')){const before=r.matches.map(i=>i.id).join()+'|'+!!r.dup;bulkMatch(r);if(before!==r.matches.map(i=>i.id).join()+'|'+!!r.dup)redrawBulkRow(r);}
 }
 function bulkRemove(id){const r=BULK.find(x=>x.id===id);if(!r)return;if(r.url)URL.revokeObjectURL(r.url);BULK.splice(BULK.indexOf(r),1);$('br-'+id)?.remove();bulkButton();}
 function bulkView(id){const r=BULK.find(x=>x.id===id);if(!r)return;openViewer(r.f.supplier||'Receipt',r.name);viewerShow(isPdf(r.file)?'frame':'img',URL.createObjectURL(r.file),fmtSize(r.file.size));}
@@ -1164,22 +1177,23 @@ async function saveBulk(){
         const item=ALL.find(i=>String(i.id)===r.action.slice(7)),x=item.fields;
         let up={webUrl:'#',id:'',name:r.file.name};
         if(!DEMO)up=await uploadReceipt({date:(x.PurchaseDate||todayISO()).slice(0,10),month:monthOf(x),venue:venueOf(x),supplier:x.Title||'Receipt',amount:Number(x.Amount)||0},r.file);
-        const fields={ReceiptLink:up.webUrl,ReceiptFileId:up.id,ReceiptName:up.name,...(!x.InvoiceNumber&&f.invoice?{InvoiceNumber:f.invoice}:{})};
+        const fields={ReceiptLink:up.webUrl,ReceiptFileId:up.id,ReceiptName:up.name,...(!x.InvoiceNumber&&f.invoice?{InvoiceNumber:f.invoice}:{}),...(!x.ActivityId&&f.activity?{ActivityId:f.activity,Activity:activityTitle(f.activity)}:{})};
         if(DEMO){Object.assign(x,fields);DEMO_FILES[item.id]=r.file;}
         else await graph(`/sites/${SP_SITE}/lists/${listId}/items/${item.id}/fields`,{method:'PATCH',body:JSON.stringify(fields)});
         attached++;r.note=`Attached to ${x.Title}, ${money(x.Amount)}.`;
         done.push({date:(x.PurchaseDate||'').slice(0,10),supplier:x.Title,venue:venueOf(x),amount:Number(x.Amount)||0,gst:Number(x.GST)||0,link:up.webUrl,month:monthOf(x)});if(up.parentReference?.id)folders.add(up.parentReference.id);
       }else{
         const v={date:f.date,month:monthKey(f.date),venue:f.venue,supplier:String(f.supplier).trim(),amount};
-        let up={webUrl:'#',id:'',name:r.file.name};
-        if(!DEMO)up=await uploadReceipt(v,r.file);
-        const fields={Title:v.supplier,Cardholder:holder,CardholderPosition:position,Card:card,InvoiceNumber:String(f.invoice).trim(),LoggedBy:account.username,Venue:f.venue,
+        let up={webUrl:r.file?'#':'',id:'',name:r.file?r.file.name:''};
+        if(!DEMO&&r.file)up=await uploadReceipt(v,r.file);
+        const act=f.activity?{ActivityId:f.activity,Activity:activityTitle(f.activity)}:{};
+        const fields={...act,Title:v.supplier,Cardholder:holder,CardholderPosition:position,Card:card,InvoiceNumber:String(f.invoice).trim(),LoggedBy:account.username,Venue:f.venue,
           PurchaseDate:f.date,Amount:amount,GST:gst,Category:f.category,Purpose:String(f.purpose).trim(),Month:v.month,
           ReceiptLink:up.webUrl,ReceiptFileId:up.id,ReceiptName:up.name,Status:'Logged'};
-        if(DEMO){const id='demo'+Date.now()+r.id;DEMO_FILES[id]=r.file;demoEntries.unshift({id,fields,createdDateTime:new Date().toISOString()});}
+        if(DEMO){const id='demo'+Date.now()+r.id;if(r.file)DEMO_FILES[id]=r.file;demoEntries.unshift({id,fields,createdDateTime:new Date().toISOString()});}
         else await graph(`/sites/${SP_SITE}/lists/${listId}/items`,{method:'POST',body:JSON.stringify({fields})});
-        saved++;r.note=`Saved: ${v.supplier}, ${money(amount)}, ${fmtDate(f.date)}.`;
-        done.push({date:f.date,supplier:v.supplier,venue:f.venue,amount,gst,link:up.webUrl,month:v.month});if(up.parentReference?.id)folders.add(up.parentReference.id);
+        saved++;r.note=`Saved: ${v.supplier}, ${money(amount)}, ${fmtDate(f.date)}.${r.file?'':' Receipt to add later.'}`;
+        if(r.file)done.push({date:f.date,supplier:v.supplier,venue:f.venue,amount,gst,link:up.webUrl,month:v.month});if(up.parentReference?.id)folders.add(up.parentReference.id);
       }
       r.status='saved';
     }catch(e){
@@ -1188,7 +1202,7 @@ async function saveBulk(){
     }
     redrawBulkRow(r);bulkButton();
   }
-  bulkMsg(`<strong>${saved+attached} receipt${saved+attached===1?'':'s'} saved</strong>${saved} new purchase${saved===1?'':'s'}${attached?`, ${attached} attached to purchases already in the log`:''}.${failed?` ${failed} need${failed===1?'s':''} a fix: see the red notes above.`:''}`,failed?'err':'ok');
+  bulkMsg(`<strong>${saved+attached} saved</strong>${saved} new purchase${saved===1?'':'s'}${attached?`, ${attached} attached to purchases already in the log`:''}.${failed?` ${failed} need${failed===1?'s':''} a fix: see the red notes above.`:''}`,failed?'err':'ok');
   localStorage.setItem('frank.card',card);
   bulkButton();loadAll();
   if(mailTo&&done.length)emailAccounts(mailTo,done,[...folders]);
@@ -1722,6 +1736,20 @@ function statementLink(){
   const st=parseMoney($('aStatement').value);if($('aStatement').value&&!isNaN(st))q.set('st',st.toFixed(2));
   return `${FRANK_URL}?${q}#accounts`;
 }
+// The receipts folder for the statement's month in SharePoint, or the Finance folder, or the log itself.
+async function sharePointLink(){
+  if(DEMO)return listWebUrl||'#';
+  const month=monthKey($('aTo').value||todayISO());
+  for(const path of[await monthFolder(month).catch(()=>''),await resolveFinance().catch(()=>'')].filter(Boolean)){
+    try{return(await graph(`/drives/${driveId}/root:/${encPath(path)}?$select=webUrl`)).webUrl;}catch(e){if(e.message==='Redirecting to sign in')throw e;}
+  }
+  return listWebUrl;
+}
+async function openSharePoint(){
+  const w=window.open('','_blank');
+  try{const url=await sharePointLink();if(w&&url&&url!=='#')w.location=url;else{w?.close();accMsg('In preview mode there is no SharePoint folder to open.','info');}}
+  catch(e){w?.close();if(e.message!=='Redirecting to sign in')accMsg('Could not find the SharePoint folder: '+esc(e.message),'err');}
+}
 // Once a statement is finalised: emails accounts a button to view it in Frank, then marks the purchases as sent.
 async function notifyAccounts(){
   const to=$('aEmailTo').value.trim();
@@ -1735,7 +1763,7 @@ async function notifyAccounts(){
   if(bal!==null&&Math.abs(bal)>=0.005&&!confirm(`The form is ${money(Math.abs(bal))} ${bal>0?'under':'over'} the statement. Send anyway?`))return;
   const btn=$('aEmailBtn');btn.disabled=true;btn.textContent='Sending…';
   try{
-    const me=PROFILE.displayName||account?.name||'',link=statementLink();
+    const me=PROFILE.displayName||account?.name||'',link=statementLink(),spLink=await sharePointLink().catch(()=>listWebUrl);
     const period=h.date?`statement ${fmtDate(h.date)}`:'statement';
     const subject=`Card statement ready: ${h.name||h.card||'card'}, ${period}`;
     const balText=bal===null?'':Math.abs(bal)<0.005?'It balances with the statement.':`It is ${money(Math.abs(bal))} ${bal>0?'under':'over'} the statement total of ${money(st)}.`;
@@ -1743,8 +1771,8 @@ async function notifyAccounts(){
 <p>Hi,</p>
 <p>The card reconciliation for ${esc(h.name||'the card')}${h.position?` (${esc(h.position)})`:''}, ${esc(h.card)}, ${esc(period)}, is finalised.</p>
 <p>${rows.length} purchase${rows.length===1?'':'s'}, ${money(total)} including GST of ${money(gst)}. ${esc(balText)}${missing?` ${missing} receipt${missing===1?' is':'s are'} still to come.`:''}</p>
-<p style="margin:24px 0"><a href="${esc(link)}" style="background:#14416d;color:#ffffff;text-decoration:none;padding:12px 22px;font-weight:600;display:inline-block">View statement</a></p>
-<p>Sign in with your Marlin Microsoft account. The form shows every purchase with its receipt, and <strong>Download PDF</strong> or <strong>Download Excel form</strong> saves a copy.</p>
+<p style="margin:24px 0"><a href="${esc(link)}" style="background:#14416d;color:#ffffff;text-decoration:none;padding:12px 22px;font-weight:600;display:inline-block">View statement</a>${spLink&&spLink!=='#'?`&nbsp;&nbsp;<a href="${esc(spLink)}" style="border:1px solid #14416d;color:#14416d;text-decoration:none;padding:11px 22px;font-weight:600;display:inline-block">Open in SharePoint</a>`:''}</p>
+<p>View statement opens the reconciliation form in Frank after you sign in with your Marlin Microsoft account: every purchase with its receipt, and <strong>Download PDF</strong> or <strong>Download Excel form</strong> to save a copy. Open in SharePoint opens the receipts folder.</p>
 <p>${esc(me)}</p></div>`;
     if(!DEMO){
       const t=await mailToken();
@@ -1914,6 +1942,7 @@ function drawMatch(){
   ].sort((a,b)=>a.date.localeCompare(b.date));
   const allGood=!notLogged.length&&!notOnStatement.length&&!noReceipt;
   box.innerHTML=`<div class="todo${allGood?' ok':''}"><h3>Statement check: ${matched.length} of ${STATEMENT.lines.length} charges matched</h3>
+    ${notLogged.length>1?`<div class="actions" style="margin:0 0 var(--space-2)"><button type="button" class="primary small" onclick="logAllMissing()">Log all ${notLogged.length} missing charges</button></div>`:''}
     <p class="hint" style="margin:0 0 var(--space-2)">${allGood?'Every charge is logged with a receipt, and nothing extra is logged.':[notLogged.length?`${notLogged.length} charge${notLogged.length===1?' is':'s are'} on the statement but not logged`:'',noReceipt?`${noReceipt} matched purchase${noReceipt===1?' has':'s have'} no receipt`:'',notOnStatement.length?`${notOnStatement.length} logged purchase${notOnStatement.length===1?' is':'s are'} not on this statement`:''].filter(Boolean).join(' · ')+'.'}</p>
     <div class="scroll"><table class="sheet mtable"><thead><tr><th>Date</th><th>On the statement</th><th class="num">Amount</th><th>In the log</th><th>Check</th></tr></thead><tbody>${rows.map(r=>`<tr>${r.html}</tr>`).join('')}</tbody></table></div></div>`;
   show('matchBox');
@@ -1929,6 +1958,24 @@ function logFromStatement(li){
   else{const m=STATEMENT.card.match(/^(\w+) ending (\d{4})$/);if(m){$('card').value='__new';show('newCard');$('cardType').value=m[1];$('cardLast4').value=m[2];}}
   formMsg(`<strong>From the statement</strong>${esc(l.description)}, ${money(l.amount)} on ${esc(fmtDate(l.date))}. Add the receipt, business, category and purpose, and check the GST.`,'info');
   window.scrollTo({top:0,behavior:'smooth'});
+}
+// Opens the bulk panel with one row per charge that isn't logged yet, without receipts.
+// Receipts added later in a bulk upload attach to these automatically by amount and date.
+function logAllMissing(){
+  const lines=matchStatement().notLogged.filter(x=>!x.l.isCredit);
+  if(!lines.length)return;
+  BULK=[];$('bRows').innerHTML='';$('bMsg').innerHTML='';
+  go('');openBulk();
+  if(![...$('bCard').options].some(o=>o.value===STATEMENT.card))$('bCard').insertAdjacentHTML('beforeend',`<option value="${esc(STATEMENT.card)}">${esc(cardText(STATEMENT.card))}</option>`);
+  $('bCard').value=STATEMENT.card;
+  for(const{l}of lines){
+    const amount=Number(l.amount);
+    const r={id:++bulkN,file:null,name:l.description,url:'',status:'ready',note:'From the statement. Add the business, category and purpose. The receipt can come later.',
+      f:{date:l.date,supplier:guessSupplier(l.description),amount:amount.toFixed(2),gst:(Math.round(amount/11*100)/100).toFixed(2),invoice:'',venue:'',category:'',purpose:'',activity:''},action:'new',matches:[]};
+    BULK.push(r);$('bRows').insertAdjacentHTML('beforeend',bulkRowHtml(r));bulkActs(r.id);
+  }
+  bulkMsg(`<strong>${lines.length} charges from the statement</strong>Fill in the business, category and purpose for each, then Save all. When the receipts arrive, upload them here and Frank attaches each one to its charge.`,'info');
+  bulkButton();
 }
 function demoStatement(){
   return{isStatement:true,issuer:'Amex',statementDate:'2026-11-30',cardLastDigits:'31006',cardholder:'Preview User',totalNewCharges:'444.59',skipped:0,lines:[
