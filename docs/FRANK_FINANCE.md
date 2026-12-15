@@ -57,11 +57,13 @@ Each purchase can be linked to an activity in the OS (the campaigns list, `LIST_
 
 Ticking "Email accounts when they're saved" sends one email (Microsoft Graph `me/sendMail`, from the person's own mailbox, so it is in their Sent Items) listing the receipts saved, the total and GST, with links to each receipt, the month folders and Frank's For accounts tab. The address is remembered on the device. The first time, Microsoft asks the person to allow Frank to send email (`Mail.Send`); if the tenant needs an administrator to approve that, Frank offers the same email in the person's email app instead.
 
-## Emailing the form to accounts
+## Notifying accounts
 
-On the Accounts form, enter the accounts email address once (Frank remembers it) and click **Email to accounts**. Frank sends, from your own Outlook:
+When a statement is finalised (the balance is $0.00), enter the accounts email address once (Frank remembers it) and click **Notify accounts**. Frank emails them from your own Outlook with:
 
-- the filled-in Excel reconciliation form as an attachment;
-- a table of the purchases, with a link to each receipt and whether the form balances with the statement.
+- the card, statement date, total and whether it balances;
+- a **View statement** button. It opens Frank on that card and statement after they sign in with their Marlin Microsoft account.
 
-It then marks those purchases as sent to accounts. The email is in your Sent Items. The first time, Microsoft asks you to allow Frank to send email.
+It then marks those purchases as sent to accounts. On the form, **Download PDF** and **Download Excel form** save a copy. The first time, Microsoft asks you to allow Frank to send email.
+
+The person receiving it needs access to the Marketing SharePoint site to see the form and receipts.
