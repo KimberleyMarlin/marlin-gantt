@@ -14,7 +14,7 @@
   - Sign-in: the same Microsoft 365 app registration as Marlin OS (index.html). This page's own
     address must be added as a redirect URI on that registration (see docs/FRANK_FINANCE.md).
   - The log: SharePoint list "Frank Finance Log" on the Marlin site (found by name, created on first use).
-  - Receipts: Marketing Documents library, folder "00. OS/Finance/Receipts/<yyyy-mm>". That library
+  - Receipts: Marketing Documents library, folder "00. Marketing OS Files/Finance/<month folder>". That library
     opens in the OneDrive app, so receipts can be browsed from a phone.
   - ?demo=1 runs the page with no sign-in and saves nothing, for previews.
 -->
@@ -171,7 +171,7 @@
 
   <!-- First-time setup -->
   <section id="setup" class="hidden">
-    <div class="msg info"><strong>Frank needs a one-time setup</strong>The shared log doesn't exist yet. This creates a SharePoint list called "Frank Finance Log" on the Marlin site. Receipts are saved in Marketing Documents, in 00. OS > Finance > Receipts.</div>
+    <div class="msg info"><strong>Frank needs a one-time setup</strong>The shared log doesn't exist yet. This creates a SharePoint list called "Frank Finance Log" on the Marlin site. Receipts are saved in Marketing Documents, in 00. Marketing OS Files > Finance, in a folder for each month.</div>
     <button class="primary" id="setupBtn" onclick="setUpLog()">Create the shared log</button>
   </section>
 
@@ -410,7 +410,7 @@
       <div class="field" id="eFileField">
         <label for="eFile">Receipt file name</label>
         <div class="fname"><input id="eFile"><span id="eExt"></span></div>
-        <div class="hint">Renames the file in Marketing Documents > 00. OS > Finance > Receipts.</div>
+        <div class="hint">Renames the file in Marketing Documents > 00. Marketing OS Files > Finance.</div>
         <div class="actions" style="margin:var(--space-2) 0 0"><button type="button" class="secondary small" onclick="replaceReceipt()">Replace the receipt</button></div>
       </div>
       <div id="eMsg"></div>
@@ -459,10 +459,13 @@ const OS_ACTIVITIES_LIST='269191b2-47c7-4c0c-94bb-52c25ecb467f';
 // Which OS venue names belong to each business, matched as lower-case text. Businesses not listed
 // (Marlin Group, Hospitality Mgt, Other) see every activity.
 const BUSINESS_VENUE_KEYS={'Leftbank Bar and Cafe':['left bank','leftbank'],'Ravenswood Hotel':['ravenswood'],'WBC':['whitfords','wbc'],'Hotel Darwin':['darwin'],'Mustang Bar':['mustang'],'Beerland Brewing':['beerland'],'Beerland Venues':['beerland'],'Universal Bar':['universal'],'Gunapin Ridge':['gunapin'],'Bombax':['bombax'],'NBC':['nbc']};
-// Receipts go in Marketing Documents > 00. OS > Finance > Receipts > <yyyy-mm>.
+// Receipts go in Marketing Documents > 00. Marketing OS Files > Finance > <month folder>. The real folder
+// names are looked up in the library (resolveFinance), so their spelling and capitals don't matter here,
+// and an existing month folder ("December 2026", "12. December", "2026-12"...) is used when there is one.
 const RECEIPTS_LIBRARY='Marketing Documents';
-const FINANCE_FOLDER='00. OS/Finance';
-const RECEIPTS_FOLDER=FINANCE_FOLDER+'/Receipts';
+const FINANCE_FOLDER='00. Marketing OS Files/Finance';
+// Where earlier versions of Frank saved receipts, so they can be moved.
+const OLD_RECEIPTS_FOLDER='00. OS/Finance/Receipts';
 const GRAPH='https://graph.microsoft.com/v1.0';
 // Receipt reading: the Azure Function in azure/photo-tagger (read-receipt), which holds the Anthropic
 // key and checks the caller's Marlin sign-in. Set to its full address, e.g.
@@ -611,8 +614,6 @@ async function findReceiptsDrive(){
   const drives=await graph(`/sites/${SP_SITE}/drives?$select=id,name`);
   const want=RECEIPTS_LIBRARY.toLowerCase();
   const d=drives.value.find(x=>(x.name||'').toLowerCase()===want)||(await graph(`/sites/${SP_SITE}/drive?$select=id`));
-  try{await graph(`/drives/${d.id}/root:/${FINANCE_FOLDER.split('/').map(encodeURIComponent).join('/')}?$select=id`);}
-  catch(e){if(e.status===404)console.warn(`Folder ${FINANCE_FOLDER} not found in ${RECEIPTS_LIBRARY}; it will be created on first upload.`);else throw e;}
   return d.id;
 }
 // Lists made by an earlier version of Frank get any newer columns added here.
@@ -1025,7 +1026,7 @@ async function save(){
       const mineToo=[PROFILE.displayName,account?.name].filter(Boolean).some(n=>n.trim().toLowerCase()===v.cardholder.toLowerCase());
       saveCard({label:v.card,last4:(v.card.match(/(\d{4})$/)||[])[1]||'',holder:v.cardholder,email:mineToo?me():'',position:v.position}).catch(e=>console.warn('Card list:',e));
     }
-    $('savedText').textContent=`${v.supplier}, ${money(v.amount)} for ${v.venue} on ${fmtDate(v.date)}. `+(file?'The receipt is in 00. OS > Finance > Receipts.':'The receipt is marked as outstanding: add it from the Shared log when you have it.');
+    $('savedText').textContent=`${v.supplier}, ${money(v.amount)} for ${v.venue} on ${fmtDate(v.date)}. `+(file?`The receipt is in ${receiptPlace(v.month||v.date.slice(0,7))}.`:'The receipt is marked as outstanding: add it from the Shared log when you have it.');
     show('form',false);show('saved');
     window.scrollTo({top:0,behavior:'smooth'});
     loadAll();
@@ -1035,21 +1036,90 @@ async function save(){
     formMsg(`<strong>Not saved</strong>${esc(e.message)}<br>Check your connection and try again. Nothing you typed has been lost.`);
   }
 }
-// Receipts go to Marketing Documents/00. OS/Finance/Receipts/<yyyy-mm>/<date> <venue> <supplier> <amount>.<ext>.
-// Graph creates any missing folders on upload. Files over 4 MB use an upload session.
-// Moves a receipt into Receipts/<yyyy-mm>, creating that folder if it isn't there yet.
+// ═══ Where receipts are filed ═══
+// Marketing Documents > 00. Marketing OS Files > Finance > <month folder> > <date> <venue> <supplier> <amount>.<ext>
+const encPath=p=>p.split('/').map(encodeURIComponent).join('/');
+const normName=n=>String(n||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const MONTHS=['january','february','march','april','may','june','july','august','september','october','november','december'];
+let financePath=null;const folderCache={};
+async function childFolders(path){
+  if(folderCache[path])return folderCache[path];
+  try{
+    const r=await graph(`/drives/${driveId}/root${path?`:/${encPath(path)}:`:''}/children?$select=name,folder&$top=999`);
+    return folderCache[path]=r.value.filter(x=>x.folder).map(x=>x.name);
+  }catch(e){if(e.status===404)return folderCache[path]=[];throw e;}
+}
+// Finds "00. Marketing OS Files" and its "Finance" folder however they are spelt.
+async function resolveFinance(){
+  if(financePath)return financePath;
+  const [topWant,finWant]=FINANCE_FOLDER.split('/');
+  const top=(await childFolders('')).find(n=>normName(n)===normName(topWant))||(await childFolders('')).find(n=>/^0+ ?marketing os/.test(normName(n)))||topWant;
+  const fin=(await childFolders(top)).find(n=>normName(n)==='finance')||finWant;
+  return financePath=`${top}/${fin}`;
+}
+// The month's folder in Finance: an existing one if its name fits ("2026-12", "December 2026",
+// "Dec 2026", "12. December", or "December" inside a "2026" folder), otherwise a new one named in
+// the same style as the folders already there.
+async function monthFolder(month){
+  const fin=await resolveFinance();
+  const [y,m]=month.split('-').map(Number),full=MONTHS[m-1],short=full.slice(0,3),Full=full[0].toUpperCase()+full.slice(1);
+  let base=fin,names=await childFolders(fin);
+  const yearFolder=names.find(n=>normName(n)===String(y));
+  if(yearFolder){base=`${fin}/${yearFolder}`;names=await childFolders(base);}
+  const score=n=>{
+    const t=normName(n),years=t.match(/\b(19|20)\d{2}\b/g)||[];
+    if(years.length&&!years.includes(String(y)))return 0;
+    const mm2=String(m).padStart(2,'0');
+    const hasMonth=new RegExp(`\\b(${full}|${short})\\b`).test(t)||t.startsWith(`${y} ${mm2}`)||t===`${mm2} ${y}`;
+    if(!hasMonth)return 0;
+    if(/^\d{4} \d{2}$/.test(t)&&t!==`${y} ${String(m).padStart(2,'0')}`)return 0;
+    return years.length?3:(yearFolder?3:1);
+  };
+  const best=names.map(n=>[n,score(n)]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1])[0];
+  if(best)return `${base}/${best[0]}`;
+  const styles=names.map(normName);
+  const mm=String(m).padStart(2,'0');
+  const name=styles.some(t=>new RegExp(`^(${MONTHS.join('|')}) \\d{4}$`).test(t))?`${Full} ${y}`
+    :styles.some(t=>new RegExp(`^\\d{1,2} (${MONTHS.join('|')})$`).test(t))?`${mm}. ${Full}`
+    :`${y}-${mm}`;
+  return `${base}/${name}`;
+}
+const receiptPlace=month=>`Marketing Documents > ${(financePath||FINANCE_FOLDER).replace(/\//g,' > ')} > ${monthLabel(month)}`;
+// Makes sure a folder path exists, creating any missing folders, and returns its id.
+async function ensureFolder(path){
+  try{return (await graph(`/drives/${driveId}/root:/${encPath(path)}?$select=id`)).id;}
+  catch(e){if(e.status!==404)throw e;}
+  const i=path.lastIndexOf('/'),parent=i<0?'':path.slice(0,i),name=path.slice(i+1);
+  const parentId=parent?await ensureFolder(parent):(await graph(`/drives/${driveId}/root?$select=id`)).id;
+  try{const r=await graph(`/drives/${driveId}/items/${parentId}/children`,{method:'POST',body:JSON.stringify({name,folder:{},'@microsoft.graph.conflictBehavior':'fail'})});delete folderCache[parent];return r.id;}
+  catch(e){if(e.status===409)return (await graph(`/drives/${driveId}/root:/${encPath(path)}?$select=id`)).id;throw e;}
+}
+// Moves a receipt into its month's folder.
 async function moveReceipt(fileId,month){
-  const enc=p=>p.split('/').map(encodeURIComponent).join('/');
-  try{await graph(`/drives/${driveId}/root:/${enc(RECEIPTS_FOLDER)}:/children`,{method:'POST',body:JSON.stringify({name:month,folder:{},'@microsoft.graph.conflictBehavior':'fail'})});}
-  catch(e){if(e.status!==409)throw e;}
-  const folder=await graph(`/drives/${driveId}/root:/${enc(RECEIPTS_FOLDER+'/'+month)}?$select=id`);
-  return graph(`/drives/${driveId}/items/${encodeURIComponent(fileId)}`,{method:'PATCH',body:JSON.stringify({parentReference:{id:folder.id}})});
+  const folderId=await ensureFolder(await monthFolder(month));
+  return graph(`/drives/${driveId}/items/${encodeURIComponent(fileId)}`,{method:'PATCH',body:JSON.stringify({parentReference:{id:folderId}})});
+}
+// Receipts saved by earlier versions of Frank, in 00. OS > Finance > Receipts.
+const inOldFolder=f=>{if(!f.ReceiptFileId)return false;let u=String(f.ReceiptLink||'');try{u=decodeURIComponent(u);}catch(e){}return u.includes('/'+OLD_RECEIPTS_FOLDER+'/');};
+async function moveOldReceipts(){
+  const items=ALL.filter(i=>inOldFolder(i.fields));if(!items.length)return;
+  const btn=$('moveOldBtn');if(btn){btn.disabled=true;btn.textContent='Moving…';}
+  let moved=0;const failed=[];
+  for(const i of items){
+    try{
+      const r=await moveReceipt(i.fields.ReceiptFileId,monthOf(i.fields));
+      await graph(`/sites/${SP_SITE}/lists/${listId}/items/${i.id}/fields`,{method:'PATCH',body:JSON.stringify({ReceiptLink:r.webUrl||i.fields.ReceiptLink})});
+      moved++;
+    }catch(e){if(e.message==='Redirecting to sign in')return;console.warn('Move:',e);failed.push(`${i.fields.Title} ${money(i.fields.Amount)}${e.status===409?' (a file with the same name is already there)':''}`);}
+  }
+  status(`<strong>${moved} receipt${moved===1?'':'s'} moved</strong>They are now in Marketing Documents > ${esc((financePath||FINANCE_FOLDER).replace(/\//g,' > '))}, by month.${failed.length?` Not moved: ${esc(failed.join(', '))}.`:''}`,failed.length?'err':'ok');
+  loadAll();
 }
 async function uploadReceipt(v,file){
   const ext=(file.name.match(/\.([a-z0-9]+)$/i)?.[1]||(isPdf(file)?'pdf':'jpg')).toLowerCase();
   const clean=s=>s.replace(/[\\/:*?"<>|#%&{}~]+/g,' ').replace(/\s+/g,' ').trim().slice(0,60);
   const name=`${v.date} ${clean(v.venue)} ${clean(v.supplier)} ${v.amount.toFixed(2)}.${ext}`;
-  const path=`${RECEIPTS_FOLDER}/${v.month||v.date.slice(0,7)}/${name}`.split('/').map(encodeURIComponent).join('/');
+  const path=encPath(`${await monthFolder(v.month||v.date.slice(0,7))}/${name}`);
   const base=`/drives/${driveId}/root:/${path}:`;
   if(file.size<=4*1048576){
     return graph(`${base}/content?@microsoft.graph.conflictBehavior=rename`,{method:'PUT',body:file,headers:{'Content-Type':file.type||'application/octet-stream'}});
@@ -1190,6 +1260,8 @@ function drawOutstanding(){
   ALL.filter(i=>i.fields.Status!==SENT).forEach(i=>{const f=i.fields,k=`${f.Card||'Card not recorded'}|${monthOf(f)}`;(groups[k]=groups[k]||[]).push(f);});
   const unsent=Object.entries(groups).sort((a,b)=>b[0].split('|')[1].localeCompare(a[0].split('|')[1]));
   let html='';
+  const old=ALL.filter(i=>inOldFolder(i.fields)).length;
+  if(old)html+=`<div class="todo"><h3>${old} receipt${old===1?' is':'s are'} in the old folder</h3><p class="hint" style="margin-top:0">Earlier receipts were saved in 00. OS > Finance > Receipts. Receipts now go in 00. Marketing OS Files > Finance, in a folder for each month.</p><button type="button" class="secondary small" id="moveOldBtn" onclick="moveOldReceipts()">Move ${old===1?'it':'them'} to the new folders</button></div>`;
   html+=noReceipt.length?`<div class="todo"><h3>Receipts to add (${noReceipt.length})</h3>${noReceipt.map(i=>{const f=i.fields;return`<div class="item">
       <div class="what"><b>${esc(f.Title)}</b>, ${money(f.Amount)} · ${esc(fmtDate(f.PurchaseDate))} · ${esc(venueOf(f))}<div class="hint">${esc(f.Cardholder)}${f.Card?' · '+esc(f.Card):''}</div></div>
       <button type="button" class="secondary small" onclick="addLater('${esc(i.id)}')">Add receipt</button></div>`;}).join('')}</div>`
@@ -1626,12 +1698,14 @@ async function viewReceipt(id){
     if(it.webUrl){$('vOpen').href=it.webUrl;show('vOpen');}
     const mime=it.file?.mimeType||'';
     if(mime.startsWith('image/')&&it['@microsoft.graph.downloadUrl'])return viewerShow('img',it['@microsoft.graph.downloadUrl'],it.name);
+    // PDFs are shown as a picture of the first page: an embedded PDF downloads on many phones.
     try{
-      const pv=await graph(`/drives/${driveId}/items/${encodeURIComponent(f.ReceiptFileId)}/preview`,{method:'POST',body:'{}'});
-      if(pv.getUrl)return viewerShow('frame',pv.getUrl,it.name);
-    }catch(e){console.warn('Preview:',e);}
+      const th=await graph(`/drives/${driveId}/items/${encodeURIComponent(f.ReceiptFileId)}/thumbnails?select=c1600x2200`);
+      const url=th.value?.[0]?.c1600x2200?.url;
+      if(url)return viewerShow('img',url,`${it.name}: first page. Open full size for every page.`);
+    }catch(e){console.warn('Thumbnail:',e);}
     const th=await graph(`/drives/${driveId}/items/${encodeURIComponent(f.ReceiptFileId)}/thumbnails/0/large`);
-    if(th.url)return viewerShow('img',th.url,`${it.name} (first page)`);
+    if(th.url)return viewerShow('img',th.url,`${it.name}: first page. Open full size for every page.`);
     throw new Error('no preview');
   }catch(e){
     if(e.message==='Redirecting to sign in')return;
