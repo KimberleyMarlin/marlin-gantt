@@ -71,3 +71,9 @@ The person receiving it needs access to the Marketing SharePoint site to see the
 ## Logging every missing charge at once
 
 After reading a statement, the statement check shows **Log all N missing charges** when more than one charge isn't logged. It opens the bulk panel with one row per charge (date, supplier, amount and GST filled in, no receipt). Add the business, category, purpose and, if you like, the Marlin OS activity (with a search box), then **Save all**. When the receipts arrive, bulk-upload them: each one attaches to its charge by amount and date.
+
+## Splitting a purchase
+
+**Split** (on the Shared log, or **Split across businesses or activities** in Edit) divides one charge into parts, each with its own business, amount, OS activity and purpose. The GST is shared in proportion and every part keeps the same receipt. Each part is its own row in the log (`SplitGroup` = the first part's ID, `SplitTotal` = the whole charge), so it shows on its own line on the accounts form under its business. Statement matching, receipt matching and receipts to add treat the parts as one charge. **Change the split** edits the parts; removing all but one undoes it. Deleting one part keeps the receipt for the others.
+
+A full handoff (setup, storage, Azure, open items) is in `docs/FRANK_HANDOFF.md`.
