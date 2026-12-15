@@ -1,14 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RECEIPT_SCHEMA, cleanReceipt, checkReceiptUpload, RECEIPT_CATEGORIES } from '../src/receipt.js';
+import { RECEIPT_SCHEMA, cleanReceipt, checkReceiptUpload, RECEIPT_CATEGORIES, RECEIPT_BUSINESSES } from '../src/receipt.js';
 
 test('receipt schema requires every property', () => {
   assert.deepEqual([...RECEIPT_SCHEMA.required].sort(), Object.keys(RECEIPT_SCHEMA.properties).sort());
 });
 
 test('cleanReceipt keeps good values and normalises amounts', () => {
-  const r = cleanReceipt({ is_receipt: true, date: '2026-11-18', supplier: ' Meta Platforms ', total: '$94.6', gst: '8.60', gst_shown: true, invoice_number: 'FBADS-248-1', currency: 'AUD', description: 'Facebook ads', category: 'Marketing & Advertising' });
-  assert.deepEqual(r, { isReceipt: true, date: '2026-11-18', supplier: 'Meta Platforms', total: '94.60', gst: '8.60', gstShown: true, invoiceNumber: 'FBADS-248-1', currency: 'AUD', description: 'Facebook ads', category: 'Marketing & Advertising' });
+  const r = cleanReceipt({ is_receipt: true, date: '2026-11-18', supplier: ' Meta Platforms ', total: '$94.6', gst: '8.60', gst_shown: true, invoice_number: 'FBADS-248-1', currency: 'AUD', description: 'Facebook ads', category: 'Marketing & Advertising', business: 'Hotel Darwin' });
+  assert.deepEqual(r, { isReceipt: true, date: '2026-11-18', supplier: 'Meta Platforms', total: '94.60', gst: '8.60', gstShown: true, invoiceNumber: 'FBADS-248-1', currency: 'AUD', description: 'Facebook ads', category: 'Marketing & Advertising', business: 'Hotel Darwin' });
+  assert.equal(cleanReceipt({ business: 'Unknown' }).business, '');
+  assert.equal(cleanReceipt({ business: 'Somewhere else' }).business, '');
 });
 
 test('cleanReceipt drops values that do not look right', () => {
@@ -35,4 +37,10 @@ test('receipt categories match Frank', async () => {
   const fs = await import('node:fs');
   const html = fs.readFileSync(new URL('../../../frank.html', import.meta.url), 'utf8');
   for (const c of RECEIPT_CATEGORIES) assert.ok(html.includes(`'${c}'`), `frank.html is missing category ${c}`);
+});
+
+test('receipt businesses match Frank', async () => {
+  const fs = await import('node:fs');
+  const html = fs.readFileSync(new URL('../../../frank.html', import.meta.url), 'utf8');
+  for (const b of Object.keys(RECEIPT_BUSINESSES)) assert.ok(html.includes(`['${b}'`), `frank.html is missing business ${b}`);
 });

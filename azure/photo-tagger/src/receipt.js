@@ -10,6 +10,25 @@ export const RECEIPT_CATEGORIES = [
   'Staff & Training', 'Office & Admin', 'Other',
 ];
 
+// Frank's businesses (frank.html BUSINESSES, the Business list on accounts' card form) with the other
+// names they go by on receipts. Keep the names in step with frank.html (a test checks this).
+export const RECEIPT_BUSINESSES = {
+  'Marlin Group': ['Marlin Hospitality', 'Marlin Group'],
+  'Hospitality Mgt': ['Hospitality Management Enterprises', 'HME'],
+  'NBC': ['NBC'],
+  'WBC': ['Whitfords Brewing Co', 'Whitfords Brewing Company', 'Whitfords'],
+  'Beerland Brewing': ['Beerland Brewing'],
+  'Beerland Venues': ['Beerland Venues'],
+  'Leftbank Bar and Cafe': ['The Left Bank', 'Left Bank', 'Leftbank'],
+  'Ravenswood Hotel': ['The Ravenswood', 'Ravenswood'],
+  'Mustang Bar': ['Mustang Bar', 'Mustang'],
+  'Universal Bar': ['Universal Bar', 'Universal'],
+  'Hotel Darwin': ['Hotel Darwin'],
+  'Gunapin Ridge': ['Gunapin Ridge', 'Gunapin'],
+  'Bombax': ['Bombax'],
+};
+const BUSINESS_NAMES = Object.keys(RECEIPT_BUSINESSES);
+
 export const RECEIPT_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf'];
 export const RECEIPT_MAX_BYTES = 15 * 1024 * 1024;
 
@@ -18,7 +37,7 @@ export const RECEIPT_MAX_BYTES = 15 * 1024 * 1024;
 export const RECEIPT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['is_receipt', 'date', 'supplier', 'total', 'gst', 'gst_shown', 'invoice_number', 'currency', 'description', 'category'],
+  required: ['is_receipt', 'date', 'supplier', 'total', 'gst', 'gst_shown', 'invoice_number', 'currency', 'description', 'category', 'business'],
   properties: {
     is_receipt: { type: 'boolean' },
     date: { type: 'string' },
@@ -30,6 +49,7 @@ export const RECEIPT_SCHEMA = {
     currency: { type: 'string' },
     description: { type: 'string' },
     category: { type: 'string', enum: RECEIPT_CATEGORIES },
+    business: { type: 'string', enum: [...BUSINESS_NAMES, 'Unknown'] },
   },
 };
 
@@ -44,7 +64,10 @@ export const RECEIPT_SYSTEM_PROMPT = `You read receipts, tax invoices and online
 - invoice_number: the invoice, receipt or order number if there is one, else "".
 - currency: the three-letter currency code, "AUD" unless the document shows another.
 - description: what was bought, in under 12 words, plain words (for example "Facebook and Instagram ads" or "Tap fittings and hose").
-- category: the best fit from the list. Use "Other" when none fits.`;
+- category: the best fit from the list. Use "Other" when none fits.
+- business: which Marlin business the purchase was for, when the document names it: the customer or "bill to" name, the delivery or site address, the ad account or page name on an advertising invoice (for example a Meta ad account called "Hotel Darwin"), or a venue named in the items. The businesses and the other names they go by:
+${BUSINESS_NAMES.map((b) => `  - ${b}: ${RECEIPT_BUSINESSES[b].join(', ')}`).join('\n')}
+  When a venue and the group or company name both appear (for example billed to Marlin Hospitality, delivered to The Left Bank), choose the venue. Use "Unknown" when the document doesn't name one of them. Never pick one from the supplier alone, and don't guess.`;
 
 export function buildReceiptPrompt(fileName) {
   return `File name: ${String(fileName || '(unknown)').slice(0, 200)}\nRead this receipt.`;
@@ -76,6 +99,7 @@ export function cleanReceipt(r = {}) {
     currency,
     description: String(r.description || '').trim().slice(0, 200),
     category: RECEIPT_CATEGORIES.includes(r.category) ? r.category : '',
+    business: BUSINESS_NAMES.includes(r.business) ? r.business : '',
   };
 }
 

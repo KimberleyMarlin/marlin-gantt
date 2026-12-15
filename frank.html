@@ -313,7 +313,7 @@
     <p class="hint">Choose or drop up to 30 receipts and invoices. Frank reads each one; check the details, then save them all. A receipt that matches a purchase already in the log without a receipt is attached to it.</p>
     <div class="row">
       <div class="field"><label for="bCard">Card used</label><select id="bCard"></select></div>
-      <div class="field"><label for="bVenue">Business</label><select id="bVenue"></select><div class="hint">For every receipt. You can change each one below.</div></div>
+      <div class="field"><label for="bVenue">Business</label><select id="bVenue"></select><div class="hint">For receipts that don't name one. Frank uses the business named on each receipt.</div></div>
     </div>
     <div class="drop" id="bDrop" tabindex="0">
       <p>Drop the receipts here, or</p>
@@ -323,6 +323,11 @@
     <input type="file" id="bPicker" accept="image/*,application/pdf,.pdf,.heic,.heif" multiple class="hidden">
     <div id="bRows"></div>
     <div id="bMsg"></div>
+    <div class="field" style="margin-top:var(--space-4)">
+      <label class="check"><input type="checkbox" id="bEmail"> Email accounts when they're saved</label>
+      <input id="bEmailTo" type="email" autocomplete="off" placeholder="Accounts email, e.g. sarah@marlingroup.com.au" aria-label="Accounts email" class="hidden" style="margin-top:var(--space-2)">
+      <div class="hint hidden" id="bEmailHint">Sent from your Outlook, with the list of receipts, the total and links to the folders. The first time, Microsoft asks you to allow Frank to send email for you.</div>
+    </div>
     <div class="actions"><button type="button" class="primary" id="bSave" onclick="saveBulk()" disabled>Save all</button></div>
   </section>
 
@@ -476,6 +481,9 @@
 const CFG={clientId:'b7e650cb-f871-4884-b5ba-3f55c1d8d20b',authority:'https://login.microsoftonline.com/cafae2a4-6902-432a-9d2f-914bf980f181',redirectUri:window.location.origin+window.location.pathname};
 const SP_SITE='marlingroupaus.sharepoint.com,9932d19c-c701-44f9-9aa6-f6e64e2be3e8';
 const SCOPES=['User.Read','Sites.ReadWrite.All'];
+// Asked for only when someone first emails accounts from Frank; the email goes from their own mailbox.
+const MAIL_SCOPES=['Mail.Send'];
+const FRANK_URL='https://kimberleymarlin.github.io/marlin-gantt/frank.html';
 const LOG_LIST_NAME='Frank Finance Log';
 // Who holds each company card. Created when the first card is saved.
 const CARDS_LIST_NAME='Frank Cards';
@@ -832,7 +840,7 @@ async function saveLink(){
 // ═══ Form ═══
 function fillChoices(){
   $('venue').innerHTML='<option value="">Choose a business</option>'+BUSINESSES.map(([v,l])=>`<option value="${esc(v)}">${esc(l||v)}</option>`).join('');
-  $('venue').addEventListener('change',()=>{show('venueOther',$('venue').value==='Other');fillActivities($('activity'),$('venue').value,$('date').value);});
+  $('venue').addEventListener('change',()=>{$('venue').dataset.touched='1';$('venue').classList.remove('auto');show('venueOther',$('venue').value==='Other');fillActivities($('activity'),$('venue').value,$('date').value);});
   $('date').addEventListener('change',()=>{fillActivities($('activity'),$('venue').value,$('date').value);fillMonths($('month'),$('date').value,$('month').dataset.touched?$('month').value:'');});
   $('month').addEventListener('change',()=>{$('month').dataset.touched='1';});
   $('eDate').addEventListener('change',()=>fillMonths($('eMonth'),$('eDate').value,$('eMonth').value));
@@ -859,7 +867,7 @@ function fillCards(){
 }
 function autoGst(){const a=parseMoney($('amount').value);$('gst').value=isNaN(a)||!$('amount').value?'':(Math.round(a/11*100)/100).toFixed(2);}
 function newEntry(){
-  delete $('date').dataset.touched;
+  delete $('date').dataset.touched;delete $('venue').dataset.touched;
   $('form').reset();
   clearFile();
   gstTouched=false;$('gst').disabled=false;
@@ -915,6 +923,10 @@ function wireUpload(){
   ['dragenter','dragover'].forEach(ev=>sd.addEventListener(ev,e=>{e.preventDefault();sd.classList.add('over');}));
   ['dragleave','drop'].forEach(ev=>sd.addEventListener(ev,e=>{e.preventDefault();sd.classList.remove('over');}));
   sd.addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f)readStatement(f);});
+  $('bEmail').checked=localStorage.getItem('frank.emailAccounts')==='1';$('bEmailTo').value=localStorage.getItem('frank.accountsEmail')||'';
+  const emailUi=()=>{show('bEmailTo',$('bEmail').checked);show('bEmailHint',$('bEmail').checked);};emailUi();
+  $('bEmail').addEventListener('change',()=>{localStorage.setItem('frank.emailAccounts',$('bEmail').checked?'1':'0');emailUi();});
+  $('bEmailTo').addEventListener('change',()=>localStorage.setItem('frank.accountsEmail',$('bEmailTo').value.trim()));
   $('bPicker').addEventListener('change',e=>{addBulkFiles([...e.target.files]);e.target.value='';});
   const bd=$('bDrop');
   ['dragenter','dragover'].forEach(ev=>bd.addEventListener(ev,e=>{e.preventDefault();bd.classList.add('over');}));
@@ -941,15 +953,15 @@ function clearFile(){file=null;readSeq++;show('dropEmpty');show('dropFull',false
 // Sends the photo or PDF to the receipt reader and fills in any field the person hasn't typed in yet.
 // Filled fields are tinted green until edited. Nothing is saved until the person presses Save.
 let readSeq=0;
-const AUTO_FIELDS=['date','supplier','amount','gst','invoice','purpose','category'];
+const AUTO_FIELDS=['date','supplier','amount','gst','invoice','purpose','category','venue'];
 function clearAuto(){AUTO_FIELDS.forEach(id=>$(id).classList.remove('auto'));}
 function readNote(text){$('readNote').textContent=text;show('readNote',!!text);}
 const fileToBase64=f=>new Promise((ok,bad)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]||'');r.onerror=()=>bad(r.error);r.readAsDataURL(f);});
 // Sends one receipt to the reader and returns what it found.
 const DEMO_READS=[
-  {isReceipt:true,date:'2026-11-18',supplier:'Meta Platforms',total:'94.60',gst:'8.60',gstShown:true,invoiceNumber:'FBADS-248-106813524',description:'Facebook and Instagram ads',category:'Marketing & Advertising'},
-  {isReceipt:true,date:'2026-11-13',supplier:'Bunnings Warehouse',total:'223.32',gst:'20.30',gstShown:true,invoiceNumber:'',description:'Hardware for the venue',category:'Repairs & Maintenance'},
-  {isReceipt:true,date:'2026-12-05',supplier:'Live Music Co',total:'800.00',gst:'72.73',gstShown:true,invoiceNumber:'INV-2231',description:'DJ for Friday night',category:'Entertainment'},
+  {isReceipt:true,date:'2026-11-18',supplier:'Meta Platforms',total:'94.60',gst:'8.60',gstShown:true,invoiceNumber:'FBADS-248-106813524',description:'Facebook and Instagram ads',category:'Marketing & Advertising',business:'Hotel Darwin'},
+  {isReceipt:true,date:'2026-11-13',supplier:'Bunnings Warehouse',total:'223.32',gst:'20.30',gstShown:true,invoiceNumber:'',description:'Hardware for the venue',category:'Repairs & Maintenance',business:'Ravenswood Hotel'},
+  {isReceipt:true,date:'2026-12-05',supplier:'Live Music Co',total:'800.00',gst:'72.73',gstShown:true,invoiceNumber:'INV-2231',description:'DJ for Friday night',category:'Entertainment',business:'Mustang Bar'},
   {isReceipt:false},
 ];
 let demoReadN=0;
@@ -978,6 +990,8 @@ async function readReceipt(f){
     const filled=[];
     const put=(id,val)=>{const el=$(id);if(!val||el.value.trim()&&!(id==='date'&&el.value===todayISO()&&!el.dataset.touched))return;el.value=val;el.classList.add('auto');filled.push(id);};
     put('date',r.date);put('supplier',r.supplier);put('amount',r.total);put('invoice',r.invoiceNumber);put('purpose',r.description);
+    // The business named on the receipt beats the one remembered from last time, but not one chosen by hand.
+    if(r.business&&VENUES.includes(r.business)&&!$('venue').dataset.touched&&$('venue').value!==r.business){$('venue').value=r.business;show('venueOther',false);$('venue').classList.add('auto');filled.push('venue');fillActivities($('activity'),r.business,$('date').value);}
     if(r.category&&!$('category').value&&CATEGORIES.includes(r.category)){$('category').value=r.category;$('category').classList.add('auto');filled.push('category');}
     if(r.gstShown&&!gstTouched&&!$('noGst').checked){
       if(Number(r.gst)===0){$('noGst').checked=true;$('gst').value='0.00';$('gst').disabled=true;}
@@ -1012,8 +1026,8 @@ let BULK=[],bulkN=0,bulkReading=0;const bulkQueue=[];
 function openBulk(){
   const cards=knownCards(),mine=$('card').value&&$('card').value!=='__new'?$('card').value:(CARDS.find(c=>c.email&&c.email===me())?.label||'');
   $('bCard').innerHTML='<option value="">Choose a card</option>'+cards.map(c=>`<option value="${esc(c)}">${esc(cardText(c))}</option>`).join('');$('bCard').value=mine;
-  $('bVenue').innerHTML='<option value="">Choose for each receipt</option>'+BUSINESSES.filter(b=>b[0]!=='Other').map(([v,l])=>`<option value="${esc(v)}">${esc(l||v)}</option>`).join('');
-  $('bVenue').value=$('venue').value&&$('venue').value!=='Other'?$('venue').value:'';
+  $('bVenue').innerHTML='<option value="">From each receipt</option>'+BUSINESSES.filter(b=>b[0]!=='Other').map(([v,l])=>`<option value="${esc(v)}">${esc(l||v)}</option>`).join('');
+  $('bVenue').value='';
   $('bVenue').onchange=()=>{BULK.forEach(r=>{if(!r.touchedVenue){r.f.venue=$('bVenue').value;const el=document.querySelector(`#br-${r.id} [data-k="venue"]`);if(el)el.value=r.f.venue;}});};
   show('form',false);show('saved',false);show('bulk');window.scrollTo({top:0});
 }
@@ -1048,6 +1062,7 @@ function pumpBulk(){
           const put=(k,v)=>{if(v&&!String(r.f[k]).trim())r.f[k]=v;};
           put('date',x.date);put('supplier',x.supplier);put('amount',x.total);put('invoice',x.invoiceNumber);put('purpose',x.description);
           if(x.category&&CATEGORIES.includes(x.category))put('category',x.category);
+          if(x.business&&VENUES.includes(x.business)&&!r.touchedVenue)r.f.venue=x.business;
           if(!r.f.gst&&r.f.amount)r.f.gst=x.gstShown?String(x.gst):(Math.round(parseMoney(r.f.amount)/11*100)/100).toFixed(2);
           r.note='Read. Check the details.';
         }
@@ -1105,9 +1120,11 @@ function bulkButton(){
 async function saveBulk(){
   const card=$('bCard').value;
   if(!card){bulkMsg('Choose the card used.');return;}
+  const mailTo=$('bEmail').checked?$('bEmailTo').value.trim():'';
+  if($('bEmail').checked&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mailTo)){bulkMsg('Enter the accounts email address, or untick "Email accounts".');$('bEmailTo').focus();return;}
   const c=cardInfo(card),holder=c?.holder||$('cardholder').value.trim()||PROFILE.displayName||account?.name||'',position=c?.position||$('position').value.trim()||PROFILE.jobTitle||'';
   const rows=BULK.filter(r=>r.status==='ready'&&r.action!=='skip');
-  bulkMsg('');let saved=0,attached=0,failed=0;
+  bulkMsg('');let saved=0,attached=0,failed=0;const done=[],folders=new Set();
   for(const r of rows){
     const f=r.f,amount=parseMoney(f.amount),gst=parseMoney(f.gst);r.error='';
     if(r.action==='new'){
@@ -1126,6 +1143,7 @@ async function saveBulk(){
         if(DEMO){Object.assign(x,fields);DEMO_FILES[item.id]=r.file;}
         else await graph(`/sites/${SP_SITE}/lists/${listId}/items/${item.id}/fields`,{method:'PATCH',body:JSON.stringify(fields)});
         attached++;r.note=`Attached to ${x.Title}, ${money(x.Amount)}.`;
+        done.push({date:(x.PurchaseDate||'').slice(0,10),supplier:x.Title,venue:venueOf(x),amount:Number(x.Amount)||0,gst:Number(x.GST)||0,link:up.webUrl,month:monthOf(x)});if(up.parentReference?.id)folders.add(up.parentReference.id);
       }else{
         const v={date:f.date,month:monthKey(f.date),venue:f.venue,supplier:String(f.supplier).trim(),amount};
         let up={webUrl:'#',id:'',name:r.file.name};
@@ -1136,6 +1154,7 @@ async function saveBulk(){
         if(DEMO){const id='demo'+Date.now()+r.id;DEMO_FILES[id]=r.file;demoEntries.unshift({id,fields,createdDateTime:new Date().toISOString()});}
         else await graph(`/sites/${SP_SITE}/lists/${listId}/items`,{method:'POST',body:JSON.stringify({fields})});
         saved++;r.note=`Saved: ${v.supplier}, ${money(amount)}, ${fmtDate(f.date)}.`;
+        done.push({date:f.date,supplier:v.supplier,venue:f.venue,amount,gst,link:up.webUrl,month:v.month});if(up.parentReference?.id)folders.add(up.parentReference.id);
       }
       r.status='saved';
     }catch(e){
@@ -1147,6 +1166,60 @@ async function saveBulk(){
   bulkMsg(`<strong>${saved+attached} receipt${saved+attached===1?'':'s'} saved</strong>${saved} new purchase${saved===1?'':'s'}${attached?`, ${attached} attached to purchases already in the log`:''}.${failed?` ${failed} need${failed===1?'s':''} a fix: see the red notes above.`:''}`,failed?'err':'ok');
   localStorage.setItem('frank.card',card);
   bulkButton();loadAll();
+  if(mailTo&&done.length)emailAccounts(mailTo,done,[...folders]);
+}
+
+// ═══ Email accounts ═══
+async function folderLinks(ids){
+  if(DEMO)return[...new Set(ids)].map(()=>({name:'Finance folder (preview)',url:'#'}));
+  const out=[];
+  for(const id of ids){try{const f=await graph(`/drives/${driveId}/items/${encodeURIComponent(id)}?$select=name,webUrl`);out.push({name:f.name,url:f.webUrl});}catch(e){console.warn('Folder link:',e);}}
+  return out;
+}
+function accountsEmail(rows,folders){
+  const total=rows.reduce((t,r)=>t+r.amount,0),gst=rows.reduce((t,r)=>t+r.gst,0);
+  const name=PROFILE.displayName||account?.name||'';
+  const subject=`Receipts uploaded to Frank: ${rows.length} receipt${rows.length===1?'':'s'}, ${money(total)}`;
+  const cell='style="padding:4px 10px 4px 0;border-bottom:1px solid #d9dee5;text-align:left"';
+  const html=`<div style="font-family:'Work Sans',Arial,sans-serif;font-size:14px;color:#14416d">
+<p>Hi,</p>
+<p>${esc(name||'I')} ${name?'has':'have'} uploaded ${rows.length} receipt${rows.length===1?'':'s'} to Frank Finance, totalling ${money(total)} (GST ${money(gst)}).</p>
+<table style="border-collapse:collapse;font-size:13px"><tr><th ${cell}>Date</th><th ${cell}>Supplier</th><th ${cell}>Business</th><th ${cell}>Total</th><th ${cell}>GST</th><th ${cell}>Receipt</th></tr>
+${rows.map(r=>`<tr><td ${cell}>${esc(fmtDate(r.date))}</td><td ${cell}>${esc(r.supplier)}</td><td ${cell}>${esc(r.venue)}</td><td ${cell}>${money(r.amount)}</td><td ${cell}>${money(r.gst)}</td><td ${cell}>${r.link&&r.link!=='#'?`<a href="${esc(r.link)}">Open</a>`:''}</td></tr>`).join('')}
+</table>
+${folders.length?`<p>The receipts are in ${folders.map(f=>`<a href="${esc(f.url)}">${esc(f.name)}</a>`).join(', ')} (Marketing Documents &gt; ${esc(financePath||FINANCE_FOLDER).replace(/\//g,' &gt; ')}).</p>`:''}
+<p>The reconciliation form for each card is ready in Frank: <a href="${FRANK_URL}#accounts">${FRANK_URL}#accounts</a></p>
+<p>${esc(name)}</p></div>`;
+  const text=`Hi,
+
+${name||'I'} ${name?'has':'have'} uploaded ${rows.length} receipt${rows.length===1?'':'s'} to Frank Finance, totalling ${money(total)} (GST ${money(gst)}).
+
+${rows.map(r=>`${fmtDate(r.date)}  ${r.supplier}  ${r.venue}  ${money(r.amount)}`).join('\n')}
+
+${folders.length?`Folders: ${folders.map(f=>f.url).join(' ')}\n\n`:''}Reconciliation forms: ${FRANK_URL}#accounts
+
+${name}`;
+  return{subject,html,text};
+}
+async function mailToken(){
+  try{return(await msalApp.acquireTokenSilent({scopes:MAIL_SCOPES,account})).accessToken;}
+  catch(e){return(await msalApp.acquireTokenPopup({scopes:MAIL_SCOPES,account})).accessToken;}
+}
+async function emailAccounts(to,rows,folderIds){
+  const note=html=>$('bMsg').insertAdjacentHTML('beforeend',`<div class="msg ${html[0]}">${html[1]}</div>`);
+  const m=accountsEmail(rows,await folderLinks(folderIds));
+  const mailto=`mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.text.slice(0,1800))}`;
+  if(DEMO){note(['ok',`<strong>Email to ${esc(to)}</strong>In preview mode nothing is sent. Subject: ${esc(m.subject)}.`]);return;}
+  try{
+    const t=await mailToken();
+    const res=await fetch(GRAPH+'/me/sendMail',{method:'POST',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},
+      body:JSON.stringify({message:{subject:m.subject,body:{contentType:'HTML',content:m.html},toRecipients:[{emailAddress:{address:to}}]},saveToSentItems:true})});
+    if(!res.ok)throw new Error(`${res.status}: ${(await res.text()).slice(0,200)}`);
+    note(['ok',`<strong>Emailed ${esc(to)}</strong>With the list of receipts and links to the folders. It's in your Sent Items.`]);
+  }catch(e){
+    console.warn('Email:',e);
+    note(['err',`<strong>The email wasn't sent automatically</strong>${/admin|consent|AADSTS65001|AADSTS90094/i.test(e.message)?'Your Microsoft 365 administrator needs to allow Frank to send email. ':''}<a href="${esc(mailto)}">Open it in your email app</a> to send it yourself.`]);
+  }
 }
 
 // ═══ Save ═══
