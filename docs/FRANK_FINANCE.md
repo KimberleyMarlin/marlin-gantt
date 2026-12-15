@@ -7,9 +7,10 @@ Shared company credit card log for Marlin Hospitality. Page: `frank.html` (separ
 | What | Where |
 | --- | --- |
 | The log (one row per purchase) | SharePoint list **Frank Finance Log** on the Marlin site. Found by name; created from the page on first use. |
+| Card list (who holds each card) | SharePoint list **Frank Cards**: Card (Title, e.g. "Amex ending 1005"), Last 4 digits, Cardholder, Cardholder email, Position. Created when the first card is saved; managed on Frank's For accounts tab. A card used for the first time is added automatically (with the email only when people log their own card). |
 | Receipts and invoices | **Marketing Documents** library, folder `00. OS/Finance/Receipts/<yyyy-mm>/`. File name: `<date> <venue> <supplier> <amount>`. This library opens in the OneDrive app. |
 
-Columns: Supplier (Title), Card used (e.g. "Amex ending 1006", last 4 digits only), Cardholder position, Invoice number, Cardholder, Logged by, Venue, Purchase date, Total paid, GST, Category, Purpose, Receipt (link), Receipt file ID, Receipt file name, Status, Statement period. Venue and Category are plain text so the choices can change in `frank.html` without changing SharePoint.
+Columns: Supplier (Title), Card used (e.g. "Amex ending 1006", last 4 digits only), Cardholder position, Invoice number, Cardholder, Logged by, Venue, Purchase date, Total paid, GST, Category, Purpose, Receipt (link), Receipt file ID, Receipt file name, Status, Statement period, OS activity ID, OS activity. Venue and Category are plain text so the choices can change in `frank.html` without changing SharePoint.
 
 ## One-time setup
 
@@ -42,3 +43,10 @@ Business names follow the Business list on accounts' reconciliation form (Marlin
 The Shared log tab lists purchases saved with "I'll add the receipt later" (each with an Add receipt button) and, per card and month, purchases not yet marked as sent to accounts.
 
 Columns added after the list was first created are added automatically the next time someone with permission to change the list opens Frank.
+
+## Linking spend to Marlin OS activities
+
+Each purchase can be linked to an activity in the OS (the campaigns list, `LIST_IDS.campaigns`), when it is logged or later from the Shared log ("Link to an activity"). Frank stores the activity's SharePoint item id (`ActivityId`) and its title (`Activity`). The activity list is narrowed to the purchase's business (`BUSINESS_VENUE_KEYS` in `frank.html`) and sorted by closeness to the purchase date.
+
+- Frank's Shared log shows "By OS activity": marketing spend per activity against its budget, plus marketing spend not linked.
+- The OS Finance page shows "Card spend by activity": budget, card spend and what is left for each activity, read from the Frank Finance Log.

@@ -1758,6 +1758,16 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
         <div class="card-body" id="bRollup"></div>
       </div>
 
+      <!-- Company card spend logged in Frank Finance (frank.html), by the OS activity each purchase
+           is linked to, against that activity's BudgetAllocated. -->
+      <div class="card" style="margin-top:16px">
+        <div class="card-h" style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+          <span class="card-title">Card spend by activity</span>
+          <span style="display:flex;gap:12px"><button class="card-act" onclick="loadFrankSpend(true)">Refresh</button><a class="card-act" href="frank.html#log" target="_blank" rel="noopener">Open Frank Finance →</a></span>
+        </div>
+        <div class="card-body" id="bFrank"><div class="u-meta">Loading card spend…</div></div>
+      </div>
+
       <!-- Campaign Performance roll-ups — tickets/revenue/redemptions/covers, now that
            savePostCampaign() actually persists them instead of silently dropping three of the
            four. Completed activities only, since these numbers are only final once a
@@ -14972,6 +14982,68 @@ function renderBudget(){
         <tbody>${perfRows.map(([name,g])=>`<tr><td>${escapeAttr(name)}</td><td style="text-align:right">${g.count}</td><td style="text-align:right">${g.sums.tickets||'—'}</td><td style="text-align:right">${g.sums.revenue?'$'+Math.round(g.sums.revenue).toLocaleString():'—'}</td><td style="text-align:right">${g.sums.redemptions||'—'}</td><td style="text-align:right">${g.sums.covers||'—'}</td></tr>`).join('')}</tbody>
       </table></div>`
     :'<div style="padding:12px;color:var(--text3);font-size:12px;text-align:center">No completed activities with performance data yet</div>';
+  if(FRANK_SPEND.status==='idle')loadFrankSpend();else renderFrankSpend();
+}
+
+// ═══ Card spend from Frank Finance ═══
+// Frank (frank.html) logs company card purchases in the "Frank Finance Log" list; each can be
+// linked to an activity here by its SharePoint item id (ActivityId). Read-only from the OS.
+const FRANK_LOG_LIST_NAME='Frank Finance Log';
+const FRANK_MARKETING_CATEGORIES=['Marketing & Advertising','Entertainment','Subscriptions & Software'];
+let FRANK_SPEND={status:'idle',items:[],error:''};
+async function loadFrankSpend(force){
+  const el=document.getElementById('bFrank');
+  if(!isAuthed||isPreviewMode){FRANK_SPEND={status:'preview',items:[],error:''};renderFrankSpend();return;}
+  if(FRANK_SPEND.status==='loading'||(FRANK_SPEND.status==='ready'&&!force))return;
+  FRANK_SPEND.status='loading';if(el)el.innerHTML='<div class="u-meta">Loading card spend…</div>';
+  try{
+    const token=await getToken();
+    let listId='',next=`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists?$select=id,displayName&$top=200`;
+    while(next&&!listId){
+      const res=await fetch(next,{headers:{Authorization:'Bearer '+token}});
+      if(!res.ok)throw new Error('could not read the site\'s lists (HTTP '+res.status+')');
+      const data=await res.json();
+      listId=(data.value||[]).find(l=>l.displayName===FRANK_LOG_LIST_NAME)?.id||'';
+      next=data['@odata.nextLink']||'';
+    }
+    if(!listId){FRANK_SPEND={status:'none',items:[],error:''};renderFrankSpend();return;}
+    const items=[];
+    next=`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${listId}/items?$expand=fields($select=Title,Amount,Category,ActivityId,Activity,PurchaseDate,Venue)&$top=999`;
+    while(next){
+      const res=await fetchWithRetry(next,{headers:{Authorization:'Bearer '+token}});
+      if(!res.ok)throw new Error('could not read Frank Finance Log (HTTP '+res.status+')');
+      const data=await res.json();items.push(...(data.value||[]).map(i=>i.fields||{}));next=data['@odata.nextLink']||'';
+    }
+    FRANK_SPEND={status:'ready',items,error:''};
+  }catch(e){console.warn('Frank spend:',e);FRANK_SPEND={status:'error',items:[],error:e.message};}
+  renderFrankSpend();
+}
+function renderFrankSpend(){
+  const el=document.getElementById('bFrank');if(!el)return;
+  const money=n=>'$'+Number(n||0).toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const st=FRANK_SPEND.status;
+  if(st==='preview'){el.innerHTML='<div class="u-meta">Shows company card spend from Frank Finance, by activity, once you sign in.</div>';return;}
+  if(st==='idle'||st==='loading'){el.innerHTML='<div class="u-meta">Loading card spend…</div>';return;}
+  if(st==='none'){el.innerHTML='<div class="u-meta">No card spend yet. Purchases logged in Frank Finance and linked to an activity show here.</div>';return;}
+  if(st==='error'){el.innerHTML=`<div class="u-meta">Could not load card spend from Frank Finance: ${escapeAttr(FRANK_SPEND.error)}</div>`;return;}
+  const byAct={};let unlinked=0,unlinkedN=0;
+  FRANK_SPEND.items.forEach(f=>{
+    const amt=Number(f.Amount)||0;
+    if(f.ActivityId){const k=String(f.ActivityId);(byAct[k]=byAct[k]||{spend:0,n:0,title:f.Activity||''});byAct[k].spend+=amt;byAct[k].n++;}
+    else if(FRANK_MARKETING_CATEGORIES.includes(f.Category)){unlinked+=amt;unlinkedN++;}
+  });
+  const rows=Object.entries(byAct).map(([id,x])=>{const ev=EVENTS.find(e=>String(e.spId)===id);return{id,ev,title:ev?.title||x.title||'Activity no longer in the OS',venue:ev?.venue||'',budget:ev?.budget||0,spend:x.spend,n:x.n};})
+    .sort((a,b)=>b.spend-a.spend);
+  const total=rows.reduce((t,r)=>t+r.spend,0);
+  if(!rows.length&&!unlinkedN){el.innerHTML='<div class="u-meta">No purchases are linked to activities yet. Link them in Frank Finance when logging a purchase, or from its Shared log.</div>';return;}
+  el.innerHTML=`<div class="tbl-wrap"><table class="tbl">
+    <thead><tr><th>Activity</th><th>Venue</th><th style="text-align:right">Purchases</th><th style="text-align:right">Budget</th><th style="text-align:right">Card spend</th><th style="text-align:right">Left</th></tr></thead>
+    <tbody>${rows.map(r=>`<tr><td>${r.ev?`<a href="#" onclick="event.preventDefault();showPop(${Number(r.ev.id)})">${escapeAttr(r.title)}</a>`:escapeAttr(r.title)}</td><td>${escapeAttr(r.venue)}</td><td style="text-align:right">${r.n}</td>
+      <td style="text-align:right">${r.budget?money(r.budget):'Not set'}</td><td style="text-align:right">${money(r.spend)}</td>
+      <td style="text-align:right" class="${r.budget&&r.spend>r.budget?'mr-bad':''}">${r.budget?(r.spend>r.budget?'Over by '+money(r.spend-r.budget):money(r.budget-r.spend)):'–'}</td></tr>`).join('')}
+    ${unlinkedN?`<tr><td colspan="2">Marketing spend not linked to an activity</td><td style="text-align:right">${unlinkedN}</td><td></td><td style="text-align:right">${money(unlinked)}</td><td></td></tr>`:''}</tbody>
+    <tfoot><tr><td colspan="4"><b>Total</b></td><td style="text-align:right"><b>${money(total+unlinked)}</b></td><td></td></tr></tfoot>
+  </table></div>`;
 }
 
 // Shared key-resolver for every roll-up dimension named in the brief (venue/brand/stream/type/
