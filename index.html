@@ -7260,7 +7260,7 @@ function ptApplyTagsUpdate(itemId,tagsString,tile){
     inMemory.listItem=inMemory.listItem||{};inMemory.listItem.fields=inMemory.listItem.fields||{};inMemory.listItem.fields.AITags=tagsString;
   }
   const inFullIndex=ptFullIndex?.find(it=>it.id===itemId);
-  if(inFullIndex){inFullIndex.tags=tagsString;ptSaveIndexCache(ptFullIndex);}
+  if(inFullIndex){inFullIndex.tags=tagsString;ptSaveIndexSoon();}
   if(tile){
     const tagsEl=tile.querySelector('.pt-tags');
     if(tagsEl){tagsEl.textContent=tagsString||'No labels detected';tagsEl.style.color='var(--text3)';}
@@ -7280,15 +7280,18 @@ function ptEditTags(itemId){
   if(trimmed===current.trim())return;
   ptSaveTagsManually(itemId,trimmed);
 }
-async function ptSaveTagsManually(itemId,tagsString){
+async function ptSaveTagsManually(itemId,tagsString,silent){
   const tile=document.getElementById('pt-item-'+itemId);
   try{
     const token=await getToken(true);
-    const patchRes=await fetch(`${PT_DRIVE_BASE()}/items/${itemId}/listItem/fields`,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({AITags:tagsString})});
-    if(!patchRes.ok)throw new Error('Could not save tags (HTTP '+patchRes.status+')');
+    // fetchWithRetry waits and tries again when SharePoint says it is busy (HTTP 429).
+    const patchRes=await fetchWithRetry(`${PT_DRIVE_BASE()}/items/${itemId}/listItem/fields`,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({AITags:tagsString})});
+    if(!patchRes.ok)throw new Error(patchRes.status===429?'SharePoint is busy. Wait a minute and try again.':'HTTP '+patchRes.status);
     ptApplyTagsUpdate(itemId,tagsString,tile);
+    return true;
   }catch(e){
-    alert('Could not save tags: '+e.message);
+    if(!silent)alert('Could not save tags: '+e.message);
+    return false;
   }
 }
 
@@ -7322,15 +7325,15 @@ async function ptTagOne(itemId){
   if(btn){btn.disabled=true;btn.textContent='Tagging…';}
   try{
     const token=await getToken(true);
-    const item=ptCurrentItems.find(it=>it.id===itemId);
-    const res=await fetch(PHOTO_TAGGING_BACKEND_URL,{
+    const item=ptFindItem(itemId);
+    const res=await fetchWithRetry(PHOTO_TAGGING_BACKEND_URL,{
       method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
       body:JSON.stringify({driveId:DIGITAL_MEDIA_DRIVE_ID,itemId,name:item?.name||'',folderPath:ptCurrentFolderPath()||item?.path||''})
     });
     const result=await res.json().catch(()=>({}));
     if(!res.ok)throw new Error(result.error||`Photo tagger error (HTTP ${res.status})`);
     const tagsString=String(result.tags||'');
-    const patchRes=await fetch(`${PT_DRIVE_BASE()}/items/${itemId}/listItem/fields`,{
+    const patchRes=await fetchWithRetry(`${PT_DRIVE_BASE()}/items/${itemId}/listItem/fields`,{
       method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
       body:JSON.stringify({AITags:tagsString})
     });
@@ -7339,12 +7342,12 @@ async function ptTagOne(itemId){
     if(ptRenameEnabled&&result.suggestedName&&inMemory?.name){
       try{
         const newName=ptGenerateFileName(inMemory.name,result.suggestedName,itemId);
-        const renameRes=await fetch(`${PT_DRIVE_BASE()}/items/${itemId}`,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({name:newName,'@microsoft.graph.conflictBehavior':'fail'})});
+        const renameRes=await fetchWithRetry(`${PT_DRIVE_BASE()}/items/${itemId}`,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({name:newName,'@microsoft.graph.conflictBehavior':'fail'})});
         if(renameRes.ok){
           const renamed=await renameRes.json();
           inMemory.name=renamed.name;
           const inFullIndex=ptFullIndex?.find(it=>it.id===itemId);
-          if(inFullIndex){inFullIndex.name=renamed.name;ptSaveIndexCache(ptFullIndex);}
+          if(inFullIndex){inFullIndex.name=renamed.name;ptSaveIndexSoon();}
           const nameEl=tile?.querySelector('.pt-name');
           if(nameEl){nameEl.textContent=renamed.name;nameEl.title=renamed.name;}
         }else console.warn('Rename failed for',itemId,renameRes.status);
@@ -7361,7 +7364,7 @@ async function ptTagOne(itemId){
 
 // Tags up to PT_TAG_CONCURRENCY photos at once — each one is a separate AI call, so running a few
 // in parallel cuts a folder's wait several-fold without tripping rate limits.
-const PT_TAG_CONCURRENCY=5;
+const PT_TAG_CONCURRENCY=4;
 async function ptTagAllUntaggedInFolder(){
   const statusEl=document.getElementById('ptTagStatus');
   const untagged=ptCurrentItems.filter(it=>!it.folder&&ptIsImage(it.name)&&!ptTagsOf(it));
@@ -7395,7 +7398,7 @@ async function ptTagLibrary(){
   if(!ptFullIndex){const cached=ptLoadIndexCache();if(cached)ptFullIndex=cached.index;}
   if(!ptFullIndex){
     statusEl.textContent='Scanning the library first…';statusEl.className='form-msg';
-    try{ptFullIndex=await ptBuildFullIndex((n,f)=>{statusEl.textContent=`Scanning… ${n} folders checked, ${f} images found so far.`;});ptSaveIndexCache(ptFullIndex);}
+    try{ptFullIndex=await ptBuildFullIndex((n,f)=>{statusEl.textContent=`Reading the library… ${f} photos found so far.`;});ptSaveIndexCache(ptFullIndex);}
     catch(e){statusEl.textContent='Scan failed: '+e.message;statusEl.className='form-msg err';return;}
   }
   const untagged=ptFullIndex.filter(it=>!ptTagsOf(it));
@@ -7487,6 +7490,8 @@ function ptNormalizeIndexItem(it,path){
 
 // v2: entries carry their folder path, so folder names are searchable.
 const PT_INDEX_CACHE_KEY='marlinHub_ptFullIndex_v3';
+let ptSaveTimer=null;
+function ptSaveIndexSoon(){clearTimeout(ptSaveTimer);ptSaveTimer=setTimeout(()=>ptFullIndex&&ptSaveIndexCache(ptFullIndex),3000);}
 function ptSaveIndexCache(index){
   try{localStorage.setItem(PT_INDEX_CACHE_KEY,JSON.stringify({builtAt:Date.now(),index}));}
   catch(e){console.warn('Could not cache the photo index (localStorage full or unavailable):',e);}
@@ -7598,9 +7603,38 @@ function ptRenderSelBar(){
   bar.innerHTML=n?`<strong style="font-size:12px">${n} photo${n===1?'':'s'} picked</strong>
     <button type="button" class="btn btn-p" style="font-size:11px;padding:4px 10px" onclick="ptCopyLinks()">Copy links</button>
     <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" id="ptZipBtn" onclick="ptDownloadPicks()">Download as zip</button>
+    <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" id="ptBulkAiBtn" onclick="ptBulkAiTag()">Tag with AI</button>
+    <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptBulkTags('add')">Add tags</button>
+    <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptBulkTags('remove')">Remove a tag</button>
     <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptClearPicks()">Clear</button>
     <span id="ptSelMsg" style="font-size:11px;color:var(--text3)"></span>`
     :`<span style="font-size:12px;color:var(--text3)">Tick Pick on photos to copy their links or download them together.</span>${shown?`<button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptPickAll()">Pick all ${shown} shown</button>`:''}`;
+}
+// Bulk tagging of the picked photos: AI tags (overwrites), or add / remove words by hand.
+async function ptRunPool(ids,fn,label){
+  const msg=document.getElementById('ptSelMsg');let next=0,done=0,failed=0;
+  const worker=async()=>{while(next<ids.length){const id=ids[next++];const ok=await fn(id);done++;if(!ok)failed++;if(msg)msg.textContent=`${label} ${done} of ${ids.length}…${failed?` (${failed} failed)`:''}`;}};
+  await Promise.all(Array.from({length:Math.min(PT_TAG_CONCURRENCY,ids.length)},worker));
+  if(msg)msg.textContent=`${label.replace(/…$/,'')} ${done-failed} of ${ids.length}.${failed?` ${failed} failed: try those again in a minute.`:''}`;
+}
+async function ptBulkAiTag(){
+  const ids=[...ptSelected.keys()];if(!ids.length)return;
+  if(!confirm(`AI-tag ${ids.length} picked photo${ids.length===1?'':'s'}? Their current tags are replaced. Roughly 1 to 2 cents a photo.`))return;
+  const btn=document.getElementById('ptBulkAiBtn');if(btn)btn.disabled=true;
+  await ptRunPool(ids,id=>ptTagOne(id),'Tagged');
+  if(btn)btn.disabled=false;
+}
+async function ptBulkTags(mode){
+  const ids=[...ptSelected.keys()];if(!ids.length)return;
+  const words=prompt(mode==='add'?`Tags to add to ${ids.length} photo${ids.length===1?'':'s'} (comma-separated, e.g. christmas 2026, hero shot):`:`Tag to remove from ${ids.length} photo${ids.length===1?'':'s'}:`,'');
+  if(!words||!words.trim())return;
+  const list=words.split(',').map(w=>w.trim()).filter(Boolean),low=list.map(w=>w.toLowerCase());
+  await ptRunPool(ids,async id=>{
+    const it=ptFindItem(id),cur=ptTagsOf(it||{}).split(',').map(t=>t.trim()).filter(Boolean);
+    const out=mode==='add'?[...cur,...list.filter(w=>!cur.some(t=>t.toLowerCase()===w.toLowerCase()))]:cur.filter(t=>!low.includes(t.toLowerCase()));
+    if(out.join(', ')===cur.join(', '))return true;
+    return ptSaveTagsManually(id,out.join(', '),true);
+  },mode==='add'?'Added to':'Removed from');
 }
 async function ptCopyLinks(){
   const text=[...ptSelected.values()].map(p=>`${p.name}\n${p.webUrl}`).join('\n\n');
