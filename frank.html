@@ -140,6 +140,16 @@
   .fname{display:flex;align-items:center;gap:var(--space-2)}
   .fname input{flex:1;min-width:0}
   .fname span{color:var(--ink-muted);font-weight:600}
+  .brow{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:var(--radius-sm);padding:var(--space-3);margin-top:var(--space-3)}
+  .brow.err{border-left-color:var(--attention)}
+  .brow.done{border-left-color:var(--positive)}
+  .brow.skip{opacity:.6}
+  .bhead{display:flex;gap:var(--space-3);align-items:center;margin-bottom:var(--space-3)}
+  .bthumb{width:56px;height:56px;flex:none;border-radius:var(--radius-sm);background:var(--surface-alt);display:flex;align-items:center;justify-content:center;overflow:hidden;font:800 12px/1 var(--font-sans);color:var(--ink-brand);cursor:zoom-in}
+  .bthumb img{width:100%;height:100%;object-fit:cover}
+  .bgrid{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-2) var(--space-3)}
+  .bgrid .full{grid-column:1/-1}
+  .bgrid .field{margin:0}
   .cardform{border:1px solid var(--line);border-radius:var(--radius-sm);padding:var(--space-4);margin-top:var(--space-4)}
   .cardform h3{font:700 17px/1.25 var(--font-sans);color:var(--ink-brand);margin:0 0 var(--space-3)}
   .rlink.del{color:var(--attention);margin-left:var(--space-2)}
@@ -182,6 +192,7 @@
   <form id="form" class="hidden" novalidate onsubmit="event.preventDefault();save()">
     <div class="field">
       <span class="label">Receipt or invoice <span class="req">*</span></span>
+      <p class="hint" style="margin:0 0 var(--space-2)">Several receipts? <button type="button" class="rlink" onclick="openBulk()">Upload them all at once</button></p>
       <div class="drop" id="drop" tabindex="0">
         <div id="dropEmpty">
           <p>Drop a photo or PDF here, or</p>
@@ -293,6 +304,26 @@
   <section id="saved" class="hidden">
     <div class="msg ok"><strong>Purchase saved</strong><span id="savedText"></span></div>
     <button class="primary" onclick="newEntry()">Log another purchase</button>
+  </section>
+
+  <!-- Several receipts at once -->
+  <section id="bulk" class="hidden">
+    <div class="actions" style="margin-top:0"><button type="button" class="secondary small" onclick="closeBulk()">Back to one purchase</button></div>
+    <h2 style="margin-top:var(--space-3)">Upload several receipts</h2>
+    <p class="hint">Choose or drop up to 30 receipts and invoices. Frank reads each one; check the details, then save them all. A receipt that matches a purchase already in the log without a receipt is attached to it.</p>
+    <div class="row">
+      <div class="field"><label for="bCard">Card used</label><select id="bCard"></select></div>
+      <div class="field"><label for="bVenue">Business</label><select id="bVenue"></select><div class="hint">For every receipt. You can change each one below.</div></div>
+    </div>
+    <div class="drop" id="bDrop" tabindex="0">
+      <p>Drop the receipts here, or</p>
+      <div style="margin-top:var(--space-3)"><button type="button" class="secondary" onclick="document.getElementById('bPicker').click()">Choose receipts</button></div>
+      <p class="hint">Photos or PDFs. On a phone, choose several from your photos at once.</p>
+    </div>
+    <input type="file" id="bPicker" accept="image/*,application/pdf,.pdf,.heic,.heif" multiple class="hidden">
+    <div id="bRows"></div>
+    <div id="bMsg"></div>
+    <div class="actions"><button type="button" class="primary" id="bSave" onclick="saveBulk()" disabled>Save all</button></div>
   </section>
 
   <!-- My recent entries -->
@@ -884,6 +915,11 @@ function wireUpload(){
   ['dragenter','dragover'].forEach(ev=>sd.addEventListener(ev,e=>{e.preventDefault();sd.classList.add('over');}));
   ['dragleave','drop'].forEach(ev=>sd.addEventListener(ev,e=>{e.preventDefault();sd.classList.remove('over');}));
   sd.addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f)readStatement(f);});
+  $('bPicker').addEventListener('change',e=>{addBulkFiles([...e.target.files]);e.target.value='';});
+  const bd=$('bDrop');
+  ['dragenter','dragover'].forEach(ev=>bd.addEventListener(ev,e=>{e.preventDefault();bd.classList.add('over');}));
+  ['dragleave','drop'].forEach(ev=>bd.addEventListener(ev,e=>{e.preventDefault();bd.classList.remove('over');}));
+  bd.addEventListener('drop',e=>addBulkFiles([...e.dataTransfer.files]));
   $('laterPicker').addEventListener('change',e=>{if(e.target.files[0])attachLater(e.target.files[0]);e.target.value='';});
 }
 function isPdf(f){return f.type==='application/pdf'||/\.pdf$/i.test(f.name);}
@@ -909,6 +945,26 @@ const AUTO_FIELDS=['date','supplier','amount','gst','invoice','purpose','categor
 function clearAuto(){AUTO_FIELDS.forEach(id=>$(id).classList.remove('auto'));}
 function readNote(text){$('readNote').textContent=text;show('readNote',!!text);}
 const fileToBase64=f=>new Promise((ok,bad)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]||'');r.onerror=()=>bad(r.error);r.readAsDataURL(f);});
+// Sends one receipt to the reader and returns what it found.
+const DEMO_READS=[
+  {isReceipt:true,date:'2026-11-18',supplier:'Meta Platforms',total:'94.60',gst:'8.60',gstShown:true,invoiceNumber:'FBADS-248-106813524',description:'Facebook and Instagram ads',category:'Marketing & Advertising'},
+  {isReceipt:true,date:'2026-11-13',supplier:'Bunnings Warehouse',total:'223.32',gst:'20.30',gstShown:true,invoiceNumber:'',description:'Hardware for the venue',category:'Repairs & Maintenance'},
+  {isReceipt:true,date:'2026-12-05',supplier:'Live Music Co',total:'800.00',gst:'72.73',gstShown:true,invoiceNumber:'INV-2231',description:'DJ for Friday night',category:'Entertainment'},
+  {isReceipt:false},
+];
+let demoReadN=0;
+async function callReader(f){
+  const mediaType=isPdf(f)?'application/pdf':f.type;
+  if(DEMO){await new Promise(x=>setTimeout(x,500+Math.random()*700));return DEMO_READS[demoReadN++%DEMO_READS.length];}
+  if(!RECEIPT_READER_URL)throw new Error('Automatic reading is not switched on.');
+  if(!['image/jpeg','image/png','image/gif','image/webp','application/pdf'].includes(mediaType))throw new Error('This kind of file can\'t be read automatically.');
+  if(f.size>15*1048576)throw new Error('The file is too big to read automatically (15 MB at most).');
+  const res=await fetch(RECEIPT_READER_URL,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+await token()},
+    body:JSON.stringify({mediaType,data:await fileToBase64(f),fileName:f.name||''})});
+  const r=await res.json().catch(()=>({}));
+  if(!res.ok)throw new Error(r.error||`The receipt reader failed (HTTP ${res.status}).`);
+  return r;
+}
 async function readReceipt(f){
   if(!DEMO&&!RECEIPT_READER_URL)return;
   const mediaType=isPdf(f)?'application/pdf':f.type;
@@ -916,16 +972,7 @@ async function readReceipt(f){
   const seq=++readSeq;
   readNote('Reading the receipt…');
   try{
-    let r;
-    if(DEMO){
-      await new Promise(x=>setTimeout(x,600));
-      r={isReceipt:true,date:'2026-11-18',supplier:'Meta Platforms',total:'94.60',gst:'8.60',gstShown:true,invoiceNumber:'FBADS-248-106813524',description:'Facebook and Instagram ads',category:'Marketing & Advertising'};
-    }else{
-      const res=await fetch(RECEIPT_READER_URL,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+await token()},
-        body:JSON.stringify({mediaType,data:await fileToBase64(f),fileName:f.name||''})});
-      r=await res.json().catch(()=>({}));
-      if(!res.ok)throw new Error(r.error||`The receipt reader failed (HTTP ${res.status}).`);
-    }
+    const r=await callReader(f);
     if(seq!==readSeq)return; // the file was removed or replaced meanwhile
     if(!r.isReceipt){readNote('This doesn\'t look like a receipt or invoice. Check the file, or fill the details in by hand.');return;}
     const filled=[];
@@ -958,6 +1005,148 @@ async function shrinkImage(f){
     if(!blob||blob.size>=f.size)return f;
     return new File([blob],(f.name||'receipt').replace(/\.[^.]+$/,'')+'.jpg',{type:'image/jpeg'});
   }catch(e){return f;}
+}
+
+// ═══ Several receipts at once ═══
+let BULK=[],bulkN=0,bulkReading=0;const bulkQueue=[];
+function openBulk(){
+  const cards=knownCards(),mine=$('card').value&&$('card').value!=='__new'?$('card').value:(CARDS.find(c=>c.email&&c.email===me())?.label||'');
+  $('bCard').innerHTML='<option value="">Choose a card</option>'+cards.map(c=>`<option value="${esc(c)}">${esc(cardText(c))}</option>`).join('');$('bCard').value=mine;
+  $('bVenue').innerHTML='<option value="">Choose for each receipt</option>'+BUSINESSES.filter(b=>b[0]!=='Other').map(([v,l])=>`<option value="${esc(v)}">${esc(l||v)}</option>`).join('');
+  $('bVenue').value=$('venue').value&&$('venue').value!=='Other'?$('venue').value:'';
+  $('bVenue').onchange=()=>{BULK.forEach(r=>{if(!r.touchedVenue){r.f.venue=$('bVenue').value;const el=document.querySelector(`#br-${r.id} [data-k="venue"]`);if(el)el.value=r.f.venue;}});};
+  show('form',false);show('saved',false);show('bulk');window.scrollTo({top:0});
+}
+function closeBulk(){
+  if(BULK.some(r=>r.status!=='saved')&&!confirm('Leave without saving these receipts?'))return;
+  BULK.forEach(r=>r.url&&URL.revokeObjectURL(r.url));BULK=[];$('bRows').innerHTML='';$('bMsg').innerHTML='';
+  show('bulk',false);newEntry();
+}
+async function addBulkFiles(files){
+  const ok=files.filter(f=>isPdf(f)||isImage(f));
+  const room=30-BULK.filter(r=>r.status!=='saved').length;
+  if(files.length>ok.length)bulkMsg(`${files.length-ok.length} file${files.length-ok.length===1?' isn\'t':'s aren\'t'} a photo or PDF and ${files.length-ok.length===1?'was':'were'} left out.`,'info');
+  for(const f0 of ok.slice(0,Math.max(0,room))){
+    const f=isImage(f0)?await shrinkImage(f0):f0;
+    const r={id:++bulkN,file:f,name:f0.name,url:isImage(f)?URL.createObjectURL(f):'',status:'reading',note:'Reading…',
+      f:{date:'',supplier:'',amount:'',gst:'',invoice:'',venue:$('bVenue').value,category:'',purpose:''},action:'new',matches:[]};
+    BULK.push(r);$('bRows').insertAdjacentHTML('beforeend',bulkRowHtml(r));bulkQueue.push(r);
+  }
+  if(ok.length>room)bulkMsg('Up to 30 receipts at a time: save these, then add the rest.','info');
+  pumpBulk();bulkButton();
+}
+// Reads two receipts at a time.
+function pumpBulk(){
+  while(bulkReading<2&&bulkQueue.length){
+    const r=bulkQueue.shift();if(!BULK.includes(r))continue;bulkReading++;
+    (async()=>{
+      try{
+        if(!DEMO&&!RECEIPT_READER_URL)throw new Error('Automatic reading is off: fill in the details.');
+        const x=await callReader(r.file);
+        if(!x.isReceipt){r.note='This doesn\'t look like a receipt. Fill in the details, or remove it.';}
+        else{
+          const put=(k,v)=>{if(v&&!String(r.f[k]).trim())r.f[k]=v;};
+          put('date',x.date);put('supplier',x.supplier);put('amount',x.total);put('invoice',x.invoiceNumber);put('purpose',x.description);
+          if(x.category&&CATEGORIES.includes(x.category))put('category',x.category);
+          if(!r.f.gst&&r.f.amount)r.f.gst=x.gstShown?String(x.gst):(Math.round(parseMoney(r.f.amount)/11*100)/100).toFixed(2);
+          r.note='Read. Check the details.';
+        }
+      }catch(e){if(e.message==='Redirecting to sign in')return;r.note=e.message;}
+      r.status='ready';bulkMatch(r);redrawBulkRow(r);
+    })().finally(()=>{bulkReading--;pumpBulk();bulkButton();});
+  }
+}
+// Purchases already in the log that this receipt could belong to.
+function bulkMatch(r){
+  const amt=parseMoney(r.f.amount),d=r.f.date;
+  if(isNaN(amt)||!d){r.matches=[];r.dup=null;return;}
+  const near=i=>{const pd=(i.fields.PurchaseDate||'').slice(0,10);return pd&&Math.abs(dayDiff(pd,d))<=MATCH_DAYS&&Math.abs((Number(i.fields.Amount)||0)-amt)<0.005;};
+  const taken=new Set(BULK.filter(x=>x!==r&&x.action.startsWith('attach:')).map(x=>x.action.slice(7)));
+  r.matches=ALL.filter(i=>!hasReceipt(i.fields)&&near(i)&&!taken.has(String(i.id)));
+  r.dup=ALL.find(i=>hasReceipt(i.fields)&&near(i)&&(i.fields.Title||'').trim().toLowerCase()===String(r.f.supplier).trim().toLowerCase())||null;
+  if(r.action==='new'&&r.matches.length)r.action='attach:'+r.matches[0].id;
+  else if(r.action==='new'&&r.dup)r.action='skip';
+  else if(r.action.startsWith('attach:')&&!r.matches.some(i=>'attach:'+i.id===r.action))r.action=r.dup?'skip':'new';
+}
+function bulkRowHtml(r){
+  const f=r.f,cls=r.status==='saved'?'done':r.error?'err':r.action==='skip'?'skip':'';
+  const inp=(k,label,extra='')=>`<div class="field${k==='purpose'||k==='supplier'?' full':''}"><label>${label}</label>${k==='purpose'?`<textarea data-k="${k}" oninput="bulkSet(${r.id},'${k}',this.value)" ${r.status!=='ready'?'disabled':''}>${esc(f[k])}</textarea>`:`<input data-k="${k}" value="${esc(f[k])}" ${extra} oninput="bulkSet(${r.id},'${k}',this.value)" ${r.status!=='ready'?'disabled':''}>`}</div>`;
+  const sel=(k,label,opts)=>`<div class="field"><label>${label}</label><select data-k="${k}" onchange="bulkSet(${r.id},'${k}',this.value)" ${r.status!=='ready'?'disabled':''}><option value="">Choose</option>${opts.map(([v,l])=>`<option value="${esc(v)}"${v===f[k]?' selected':''}>${esc(l||v)}</option>`).join('')}</select></div>`;
+  const acts=[['new','Save as a new purchase'],...r.matches.map(i=>['attach:'+i.id,`Attach to ${i.fields.Title}, ${money(i.fields.Amount)}, ${fmtDate(i.fields.PurchaseDate)} (no receipt yet)`]),...(r.dup?[['skip',`Skip: already in the log (${r.dup.fields.Title}, ${money(r.dup.fields.Amount)}, ${fmtDate(r.dup.fields.PurchaseDate)})`]]:[['skip','Skip this one']])];
+  const attaching=r.action.startsWith('attach:');
+  return`<div class="brow ${cls}" id="br-${r.id}">
+    <div class="bhead"><div class="bthumb" onclick="bulkView(${r.id})" title="View">${r.url?`<img alt="" src="${r.url}">`:'PDF'}</div>
+      <div style="flex:1;min-width:0"><div class="name" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.name)}</div><div class="hint">${r.error?`<span class="flag">${esc(r.error)}</span>`:esc(r.note)}</div></div>
+      ${r.status==='saved'?'':`<button type="button" class="rlink del" onclick="bulkRemove(${r.id})">Remove</button>`}</div>
+    ${r.status==='saved'||r.status==='reading'?'':`<div class="bgrid">
+      <div class="field full"><label>What to do</label><select onchange="bulkSet(${r.id},'action',this.value)">${acts.map(([v,l])=>`<option value="${esc(v)}"${v===r.action?' selected':''}>${esc(l)}</option>`).join('')}</select></div>
+      ${attaching||r.action==='skip'?'':inp('date','Date','type="date"')+inp('amount','Total paid','inputmode="decimal"')+inp('gst','GST','inputmode="decimal"')+inp('invoice','Invoice number')+inp('supplier','Supplier')
+        +sel('venue','Business',BUSINESSES.filter(b=>b[0]!=='Other'))+sel('category','Category',CATEGORIES.map(c=>[c]))+inp('purpose','Purpose')}
+    </div>`}
+  </div>`;
+}
+function redrawBulkRow(r){const el=$('br-'+r.id);if(el)el.outerHTML=bulkRowHtml(r);}
+function bulkSet(id,k,v){
+  const r=BULK.find(x=>x.id===id);if(!r)return;
+  if(k==='action'){r.action=v;r.error='';redrawBulkRow(r);bulkButton();return;}
+  r.f[k]=v;if(k==='venue')r.touchedVenue=true;
+  if(k==='amount'&&!r.gstTouched){const a=parseMoney(v);r.f.gst=isNaN(a)?'':(Math.round(a/11*100)/100).toFixed(2);const g=document.querySelector(`#br-${id} [data-k="gst"]`);if(g)g.value=r.f.gst;}
+  if(k==='gst')r.gstTouched=true;
+  if(k==='date'||k==='amount'||k==='supplier'){const before=r.matches.map(i=>i.id).join()+'|'+!!r.dup;bulkMatch(r);if(before!==r.matches.map(i=>i.id).join()+'|'+!!r.dup)redrawBulkRow(r);}
+}
+function bulkRemove(id){const r=BULK.find(x=>x.id===id);if(!r)return;if(r.url)URL.revokeObjectURL(r.url);BULK.splice(BULK.indexOf(r),1);$('br-'+id)?.remove();bulkButton();}
+function bulkView(id){const r=BULK.find(x=>x.id===id);if(!r)return;openViewer(r.f.supplier||'Receipt',r.name);viewerShow(isPdf(r.file)?'frame':'img',URL.createObjectURL(r.file),fmtSize(r.file.size));}
+function bulkMsg(html,kind='err'){$('bMsg').innerHTML=html?`<div class="msg ${kind}">${html}</div>`:'';}
+function bulkButton(){
+  const todo=BULK.filter(r=>r.status==='ready'&&r.action!=='skip');
+  $('bSave').disabled=!todo.length||BULK.some(r=>r.status==='reading'||r.status==='saving');
+  $('bSave').textContent=BULK.some(r=>r.status==='reading')?'Reading receipts…':todo.length?`Save all (${todo.length})`:'Save all';
+}
+async function saveBulk(){
+  const card=$('bCard').value;
+  if(!card){bulkMsg('Choose the card used.');return;}
+  const c=cardInfo(card),holder=c?.holder||$('cardholder').value.trim()||PROFILE.displayName||account?.name||'',position=c?.position||$('position').value.trim()||PROFILE.jobTitle||'';
+  const rows=BULK.filter(r=>r.status==='ready'&&r.action!=='skip');
+  bulkMsg('');let saved=0,attached=0,failed=0;
+  for(const r of rows){
+    const f=r.f,amount=parseMoney(f.amount),gst=parseMoney(f.gst);r.error='';
+    if(r.action==='new'){
+      const miss=[!f.date&&'date',(isNaN(amount)||amount<=0)&&'total',!String(f.supplier).trim()&&'supplier',!f.venue&&'business',!f.category&&'category',!String(f.purpose).trim()&&'purpose'].filter(Boolean);
+      if(miss.length)r.error='Add: '+miss.join(', ');
+      else if(isNaN(gst)||gst<0||gst>amount)r.error='Check the GST.';
+      if(r.error){failed++;redrawBulkRow(r);continue;}
+    }
+    r.status='saving';r.note='Saving…';redrawBulkRow(r);
+    try{
+      if(r.action.startsWith('attach:')){
+        const item=ALL.find(i=>String(i.id)===r.action.slice(7)),x=item.fields;
+        let up={webUrl:'#',id:'',name:r.file.name};
+        if(!DEMO)up=await uploadReceipt({date:(x.PurchaseDate||todayISO()).slice(0,10),month:monthOf(x),venue:venueOf(x),supplier:x.Title||'Receipt',amount:Number(x.Amount)||0},r.file);
+        const fields={ReceiptLink:up.webUrl,ReceiptFileId:up.id,ReceiptName:up.name,...(!x.InvoiceNumber&&f.invoice?{InvoiceNumber:f.invoice}:{})};
+        if(DEMO){Object.assign(x,fields);DEMO_FILES[item.id]=r.file;}
+        else await graph(`/sites/${SP_SITE}/lists/${listId}/items/${item.id}/fields`,{method:'PATCH',body:JSON.stringify(fields)});
+        attached++;r.note=`Attached to ${x.Title}, ${money(x.Amount)}.`;
+      }else{
+        const v={date:f.date,month:monthKey(f.date),venue:f.venue,supplier:String(f.supplier).trim(),amount};
+        let up={webUrl:'#',id:'',name:r.file.name};
+        if(!DEMO)up=await uploadReceipt(v,r.file);
+        const fields={Title:v.supplier,Cardholder:holder,CardholderPosition:position,Card:card,InvoiceNumber:String(f.invoice).trim(),LoggedBy:account.username,Venue:f.venue,
+          PurchaseDate:f.date,Amount:amount,GST:gst,Category:f.category,Purpose:String(f.purpose).trim(),Month:v.month,
+          ReceiptLink:up.webUrl,ReceiptFileId:up.id,ReceiptName:up.name,Status:'Logged'};
+        if(DEMO){const id='demo'+Date.now()+r.id;DEMO_FILES[id]=r.file;demoEntries.unshift({id,fields,createdDateTime:new Date().toISOString()});}
+        else await graph(`/sites/${SP_SITE}/lists/${listId}/items`,{method:'POST',body:JSON.stringify({fields})});
+        saved++;r.note=`Saved: ${v.supplier}, ${money(amount)}, ${fmtDate(f.date)}.`;
+      }
+      r.status='saved';
+    }catch(e){
+      if(e.message==='Redirecting to sign in')return;
+      r.status='ready';r.error='Not saved: '+e.message;failed++;
+    }
+    redrawBulkRow(r);bulkButton();
+  }
+  bulkMsg(`<strong>${saved+attached} receipt${saved+attached===1?'':'s'} saved</strong>${saved} new purchase${saved===1?'':'s'}${attached?`, ${attached} attached to purchases already in the log`:''}.${failed?` ${failed} need${failed===1?'s':''} a fix: see the red notes above.`:''}`,failed?'err':'ok');
+  localStorage.setItem('frank.card',card);
+  bulkButton();loadAll();
 }
 
 // ═══ Save ═══
