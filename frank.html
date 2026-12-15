@@ -124,6 +124,19 @@
   .mtable td.st{white-space:nowrap;font-weight:700}
   .mtable td.st.ok{color:var(--positive)}
   .mtable td.st.att{color:var(--attention)}
+  .viewer{position:fixed;inset:0;background:rgba(20,65,109,.85);z-index:50;display:flex;align-items:center;justify-content:center;padding:var(--space-3)}
+  .vpanel{background:var(--surface);border-radius:var(--radius-sm);width:min(900px,100%);max-height:100%;display:flex;flex-direction:column;overflow:hidden}
+  .vbar{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-3);padding:var(--space-3) var(--space-4);border-bottom:4px solid var(--line-strong)}
+  .vbar .t{font:700 17px/1.25 var(--font-sans);color:var(--ink-brand)}
+  .vbody{flex:1;min-height:200px;overflow:auto;background:var(--surface-alt);display:flex;align-items:flex-start;justify-content:center;-webkit-overflow-scrolling:touch}
+  .vbody img{max-width:100%;height:auto;display:block}
+  .vbody iframe{width:100%;height:75vh;border:0;background:var(--surface)}
+  .vbody .empty{align-self:center}
+  .vfoot{display:flex;flex-wrap:wrap;gap:var(--space-3);justify-content:space-between;align-items:center;padding:var(--space-3) var(--space-4);font-size:14px;color:var(--ink-muted)}
+  .vfoot a{color:var(--navy-500);font-weight:600}
+  .rlink{background:none;border:none;padding:0;color:var(--navy-500);font:600 14px/1.3 var(--font-sans);text-transform:none;letter-spacing:0;text-decoration:underline;cursor:pointer}
+  #thumb{cursor:zoom-in}
+  .rlink.del{color:var(--attention);margin-left:var(--space-2)}
   .demo{background:var(--gold-100);color:var(--ink-brand);font:800 12px/1.2 var(--font-sans);letter-spacing:.04em;text-transform:uppercase;text-align:center;padding:6px}
 </style>
 </head>
@@ -173,7 +186,7 @@
           <p class="hint">Choose file lets you pick from your photos, files or OneDrive.</p>
         </div>
         <div id="dropFull" class="preview hidden">
-          <div id="thumb"></div>
+          <div id="thumb" role="button" tabindex="0" title="View the receipt" onclick="viewLocal()" onkeydown="if(event.key==='Enter')viewLocal()"></div>
           <div style="flex:1;min-width:0">
             <div class="name" id="fileName"></div>
             <div class="hint" id="fileSize"></div>
@@ -332,6 +345,14 @@
   </div>
 </main>
 
+<div id="viewer" class="viewer hidden" role="dialog" aria-modal="true" aria-labelledby="vTitle">
+  <div class="vpanel">
+    <div class="vbar"><div><div class="t" id="vTitle">Receipt</div><div class="hint" id="vSub"></div></div><button type="button" class="secondary small" id="vClose" onclick="closeViewer()">Close</button></div>
+    <div class="vbody" id="vBody"></div>
+    <div class="vfoot"><span id="vName"></span><a id="vOpen" target="_blank" rel="noopener" class="hidden">Open full size in SharePoint</a></div>
+  </div>
+</div>
+
 <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js"></script>
 <script>
 // ═══ Config ═══
@@ -389,7 +410,7 @@ const LOG_COLUMNS=[
 ];
 
 const DEMO=new URLSearchParams(location.search).has('demo');
-let STATEMENT=null,PROFILE={},msalApp=null,account=null,listId=null,listWebUrl='',ALL=[],laterItem=null,loadedAt=null,driveId=null,file=null,gstTouched=false,demoEntries=[];
+const DEMO_FILES={};let STATEMENT=null,PROFILE={},msalApp=null,account=null,listId=null,listWebUrl='',ALL=[],laterItem=null,loadedAt=null,driveId=null,file=null,gstTouched=false,demoEntries=[];
 
 function demoSeed(){
   const rows=[
@@ -725,7 +746,7 @@ async function save(){
       PurchaseDate:v.date,Amount:v.amount,GST:v.gst,Category:v.category,Purpose:v.purpose,
       ReceiptLink:receipt.webUrl,ReceiptFileId:receipt.id,ReceiptName:receipt.name,Status:'Logged',
     };
-    if(DEMO)demoEntries.unshift({id:'demo'+Date.now(),fields:{...fields},createdDateTime:new Date().toISOString()});
+    if(DEMO){const id='demo'+Date.now();if(file)DEMO_FILES[id]=file;demoEntries.unshift({id,fields:{...fields},createdDateTime:new Date().toISOString()});}
     else await graph(`/sites/${SP_SITE}/lists/${listId}/items`,{method:'POST',body:JSON.stringify({fields})});
     localStorage.setItem('frank.venue',v.venue);
     localStorage.setItem('frank.cardholder',v.cardholder);localStorage.setItem('frank.position',v.position);localStorage.setItem('frank.card',v.card);
@@ -794,7 +815,7 @@ function renderRecent(){
   $('entries').innerHTML=mine.map(i=>{const f=i.fields;return`<div class="entry">
     <div class="sup">${esc(f.Title)}</div><div class="amt">${money(f.Amount)}</div>
     <div class="meta">${esc(fmtDate(f.PurchaseDate))} · ${esc(venueOf(f))} · ${esc(f.Category)}</div>
-    <div>${hasReceipt(f)?(f.ReceiptLink==='#'?'':`<a href="${esc(f.ReceiptLink)}" target="_blank" rel="noopener">Receipt</a>`):'<span class="flag">Receipt to add</span>'}</div>
+    <div>${hasReceipt(f)?`<button type="button" class="rlink" onclick="viewReceipt('${esc(i.id)}')">Receipt</button>`:'<span class="flag">Receipt to add</span>'} <button type="button" class="rlink del" onclick="deleteEntry('${esc(i.id)}')">Delete</button></div>
   </div>`;}).join('');
 }
 
@@ -856,8 +877,8 @@ function drawSheet(){
   <tbody>${rows.map(f=>`<tr>
     <td class="nowrap">${esc(fmtDate(f.PurchaseDate))}</td><td>${esc(f.Cardholder)}<div class="hint">${esc(f.Card||'')}</div></td><td>${esc(venueOf(f))}</td><td>${esc(f.Title)}</td>
     <td>${esc(f.Category)}</td><td>${esc(f.Purpose)}${f.InvoiceNumber?`<div class="hint">Invoice ${esc(f.InvoiceNumber)}</div>`:''}</td><td class="num">${money(f.Amount)}</td><td class="num">${money(f.GST)}</td>
-    <td>${hasReceipt(f)?(f.ReceiptLink==='#'?'Attached':`<a href="${esc(f.ReceiptLink)}" target="_blank" rel="noopener">View</a>`):'<span class="flag">Missing</span>'}</td>
-    <td>${esc(f.Status||'Logged')}</td></tr>`).join('')}</tbody>
+    <td>${hasReceipt(f)?`<button type="button" class="rlink" onclick="viewReceipt('${esc(idOf(f))}')">View</button>`:'<span class="flag">Missing</span>'}</td>
+    <td>${esc(f.Status||'Logged')}<div><button type="button" class="rlink del" onclick="deleteEntry('${esc(idOf(f))}')">Delete</button></div></td></tr>`).join('')}</tbody>
   <tfoot><tr><td colspan="6">${rows.length} purchase${rows.length===1?'':'s'}</td><td class="num">${money(total)}</td><td class="num">${money(gst)}</td><td colspan="2"></td></tr></tfoot>`;
 }
 
@@ -893,7 +914,7 @@ async function attachLater(f){
     let r={webUrl:'#',id:'',name:file.name};
     if(!DEMO)r=await uploadReceipt({date:(x.PurchaseDate||todayISO()).slice(0,10),venue:venueOf(x),supplier:x.Title||'Receipt',amount:Number(x.Amount)||0},file);
     const fields={ReceiptLink:r.webUrl,ReceiptFileId:r.id,ReceiptName:r.name};
-    if(DEMO)Object.assign(item.fields,fields);
+    if(DEMO){Object.assign(item.fields,fields);DEMO_FILES[item.id]=file;}
     else await graph(`/sites/${SP_SITE}/lists/${listId}/items/${item.id}/fields`,{method:'PATCH',body:JSON.stringify(fields)});
     status(`<strong>Receipt added</strong>${esc(x.Title)}, ${money(x.Amount)}.`,'ok');
     loadAll();
@@ -942,7 +963,7 @@ function drawAccounts(){
     <div><div class="label">Card number</div><div class="v">${esc(h.card||'Not recorded')}</div></div>`;
   const total=rows.reduce((t,r)=>t+r.inc,0),gst=rows.reduce((t,r)=>t+r.gst,0),ex=rows.reduce((t,r)=>t+r.ex,0);
   $('aSheet').innerHTML=rows.length?`<thead><tr>${FORM_COLS.map((c,n)=>`<th${n>=3&&n<=5?' class="num"':''}>${c}</th>`).join('')}</tr></thead>
-    <tbody>${rows.map(r=>`<tr><td class="nowrap">${esc(fmtDate(r.date))}</td><td class="${r.attached==='No'?'no':''}">${r.attached}</td><td>${esc(r.business)}</td>
+    <tbody>${rows.map((r,n)=>`<tr><td class="nowrap">${esc(fmtDate(r.date))}</td><td class="${r.attached==='No'?'no':''}">${r.attached==='Yes'?`<button type="button" class="rlink" onclick="viewReceipt('${esc(items[n].id)}')">Yes, view</button>`:r.attached}</td><td>${esc(r.business)}</td>
       <td class="num">${money(r.ex)}</td><td class="num">${money(r.gst)}</td><td class="num">${money(r.inc)}</td><td>${esc(r.supplier)}</td><td>${esc(r.desc)}</td></tr>`).join('')}</tbody>
     <tfoot><tr><td colspan="3">Total</td><td class="num">${money(ex)}</td><td class="num">${money(gst)}</td><td class="num">${money(total)}</td><td colspan="2">${items.filter(i=>i.fields.Status===SENT).length} of ${items.length} marked as sent</td></tr></tfoot>`
     :'<tbody><tr><td class="empty">No purchases on this card between these dates.</td></tr></tbody>';
@@ -1134,7 +1155,7 @@ function drawMatch(){
   const rows=[
     ...STATEMENT.lines.map((l,li)=>{const p=matched.find(m=>m.li===li);
       if(p){const f=p.item.fields;return{date:l.date,html:`<td class="nowrap">${esc(fmtDate(l.date))}</td><td>${esc(l.description)}</td><td class="num">${money(l.amount)}</td>
-        <td>${esc(f.Title)}, ${esc(venueOf(f))}${p.dd?`<div class="hint">Logged as ${esc(fmtDate(f.PurchaseDate))}</div>`:''}</td>
+        <td>${esc(f.Title)}, ${esc(venueOf(f))}${p.dd?`<div class="hint">Logged as ${esc(fmtDate(f.PurchaseDate))}</div>`:''}${hasReceipt(f)?`<div><button type="button" class="rlink" onclick="viewReceipt('${esc(p.item.id)}')">View receipt</button></div>`:''}</td>
         <td class="st ${hasReceipt(f)?'ok':'att'}">${hasReceipt(f)?'Matched':'Matched, receipt missing'}</td>`};}
       return{date:l.date,html:`<td class="nowrap">${esc(fmtDate(l.date))}</td><td>${esc(l.description)}</td><td class="num">${money(l.amount)}</td>
         <td><button type="button" class="secondary small" onclick="logFromStatement(${li})">Log it</button></td><td class="st att">Not logged</td>`};}),
@@ -1167,6 +1188,93 @@ function demoStatement(){
     {date:'2026-11-20',description:'BUNNINGS WAREHOUSE 2445 BAYSWATER',amount:'200.00',isCredit:false},
     {date:'2026-11-23',description:'FACEBK *CDJRCG6PB4 DUBLIN',amount:'64.99',isCredit:false}]};
 }
+
+// ═══ Delete a purchase ═══
+// SharePoint keeps deleted items and files in the site's recycle bin for 93 days, so a mistake can be undone there.
+async function deleteEntry(id){
+  const item=ALL.find(i=>String(i.id)===String(id));if(!item)return;
+  const f=item.fields;
+  const sent=f.Status===SENT?'\n\nThis one has already been sent to accounts. Let Sarah know if you delete it.':'';
+  if(!confirm(`Delete this purchase?\n\n${f.Title||'No supplier'}, ${money(f.Amount)}, ${fmtDate(f.PurchaseDate)}${f.ReceiptFileId||f.ReceiptName?'\nIts receipt file will be deleted too.':''}${sent}\n\nIt goes to the SharePoint recycle bin, so it can be restored for 93 days.`))return;
+  try{
+    if(DEMO){demoEntries.splice(demoEntries.indexOf(item),1);delete DEMO_FILES[id];}
+    else{
+      await graph(`/sites/${SP_SITE}/lists/${listId}/items/${encodeURIComponent(id)}`,{method:'DELETE'});
+      if(f.ReceiptFileId&&driveId){
+        try{await graph(`/drives/${driveId}/items/${encodeURIComponent(f.ReceiptFileId)}`,{method:'DELETE'});}
+        catch(e){console.warn('Receipt file not deleted:',e);}
+      }
+    }
+    status(`<strong>Purchase deleted</strong>${esc(f.Title||'No supplier')}, ${money(f.Amount)}. It can be restored from the SharePoint recycle bin.`,'ok');
+    await loadAll();
+  }catch(e){
+    if(e.message==='Redirecting to sign in')return;
+    status('Could not delete it: '+esc(e.message),'err');
+  }
+}
+
+// ═══ Receipt viewer ═══
+// Photos show full size. PDFs use SharePoint's own viewer, or a picture of the first page if that
+// isn't available. "Open full size in SharePoint" is always there as a fallback.
+const idOf=f=>ALL.find(i=>i.fields===f)?.id||'';
+let viewerReturn=null;
+function openViewer(title,sub){
+  viewerReturn=document.activeElement;
+  $('vTitle').textContent=title;$('vSub').textContent=sub||'';$('vName').textContent='';
+  $('vBody').innerHTML='<div class="empty">Loading the receipt…</div>';show('vOpen',false);
+  show('viewer');document.body.style.overflow='hidden';$('vClose').focus();
+}
+function closeViewer(){
+  show('viewer',false);document.body.style.overflow='';$('vBody').innerHTML='';
+  if(viewerReturn&&viewerReturn.focus)viewerReturn.focus();
+}
+function viewerShow(kind,src,name){
+  $('vBody').innerHTML=kind==='img'?`<img alt="Receipt" src="${esc(src)}">`:`<iframe title="Receipt" src="${esc(src)}"></iframe>`;
+  $('vName').textContent=name||'';
+}
+function viewLocal(){
+  if(!file)return;
+  openViewer('Receipt to upload',$('fileName').textContent);
+  viewerShow(isPdf(file)?'frame':'img',URL.createObjectURL(file),fmtSize(file.size));
+}
+async function viewReceipt(id){
+  const item=ALL.find(i=>String(i.id)===String(id));if(!item)return;
+  const f=item.fields;
+  openViewer(`${f.Title||'Receipt'}, ${money(f.Amount)}`,`${fmtDate(f.PurchaseDate)} · ${venueOf(f)} · ${f.Cardholder||''}`);
+  if(f.ReceiptLink&&f.ReceiptLink!=='#'){$('vOpen').href=f.ReceiptLink;show('vOpen');}
+  try{
+    if(DEMO){
+      const local=DEMO_FILES[id];
+      if(local)return viewerShow(isPdf(local)?'frame':'img',URL.createObjectURL(local),local.name);
+      return viewerShow('img',demoReceiptImage(f),'Sample receipt (preview mode)');
+    }
+    if(!f.ReceiptFileId)throw new Error('no file id');
+    const it=await graph(`/drives/${driveId}/items/${encodeURIComponent(f.ReceiptFileId)}`);
+    if($('viewer').classList.contains('hidden'))return;
+    if(it.webUrl){$('vOpen').href=it.webUrl;show('vOpen');}
+    const mime=it.file?.mimeType||'';
+    if(mime.startsWith('image/')&&it['@microsoft.graph.downloadUrl'])return viewerShow('img',it['@microsoft.graph.downloadUrl'],it.name);
+    try{
+      const pv=await graph(`/drives/${driveId}/items/${encodeURIComponent(f.ReceiptFileId)}/preview`,{method:'POST',body:'{}'});
+      if(pv.getUrl)return viewerShow('frame',pv.getUrl,it.name);
+    }catch(e){console.warn('Preview:',e);}
+    const th=await graph(`/drives/${driveId}/items/${encodeURIComponent(f.ReceiptFileId)}/thumbnails/0/large`);
+    if(th.url)return viewerShow('img',th.url,`${it.name} (first page)`);
+    throw new Error('no preview');
+  }catch(e){
+    if(e.message==='Redirecting to sign in')return;
+    $('vBody').innerHTML=`<div class="empty">This receipt can't be shown here.${f.ReceiptLink&&f.ReceiptLink!=='#'?' Use "Open full size in SharePoint" below.':''}</div>`;
+  }
+}
+function demoReceiptImage(f){
+  const c=document.createElement('canvas');c.width=600;c.height=800;const x=c.getContext('2d');
+  x.fillStyle='#fff';x.fillRect(0,0,600,800);x.fillStyle='#14416d';x.font='800 34px Work Sans, Arial';x.fillText('TAX INVOICE',40,80);
+  x.font='500 24px Work Sans, Arial';x.fillStyle='#000';
+  [[f.Title||'Supplier',150],[fmtDate(f.PurchaseDate),200],[f.Purpose||'',250],['Total '+money(f.Amount),400],['GST '+money(f.GST),440]].forEach(([t,y])=>x.fillText(String(t).slice(0,40),40,y));
+  return c.toDataURL('image/png');
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('viewer').classList.contains('hidden'))closeViewer();});
+document.addEventListener('click',e=>{if(e.target.id==='viewer')closeViewer();});
 
 async function markSent(){
   const items=accRows().filter(i=>i.fields.Status!==SENT);
