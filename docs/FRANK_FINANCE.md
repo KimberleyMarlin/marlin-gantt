@@ -64,6 +64,10 @@ When a statement is finalised (the balance is $0.00), enter the accounts email a
 - the card, statement date, total and whether it balances;
 - a **View statement** button. It opens Frank on that card and statement after they sign in with their Marlin Microsoft account.
 
-It then marks those purchases as sent to accounts. On the form, **Download PDF** and **Download Excel form** save a copy. The first time, Microsoft asks you to allow Frank to send email.
+The email also has an **Open in SharePoint** button for the statement month's receipts folder (the same button is on the Accounts form). It then marks those purchases as sent to accounts. On the form, **Download PDF** and **Download Excel form** save a copy. The first time, Microsoft asks you to allow Frank to send email.
 
 The person receiving it needs access to the Marketing SharePoint site to see the form and receipts.
+
+## Logging every missing charge at once
+
+After reading a statement, the statement check shows **Log all N missing charges** when more than one charge isn't logged. It opens the bulk panel with one row per charge (date, supplier, amount and GST filled in, no receipt). Add the business, category, purpose and, if you like, the Marlin OS activity (with a search box), then **Save all**. When the receipts arrive, bulk-upload them: each one attaches to its charge by amount and date.
