@@ -802,10 +802,11 @@ async function loadActivities(){
     const items=[];
     let next=`${GRAPH}/sites/${SP_SITE}/lists/${OS_ACTIVITIES_LIST}/items?$expand=fields($select=Title,Start,End,Venue,BudgetAllocated,Status)&$top=999`;
     while(next){const r=await graph(next);items.push(...r.value);next=r['@odata.nextLink'];}
-    ACTIVITIES=items.map(i=>{const f=i.fields||{};return{id:String(i.id),title:f.Title||'Untitled',start:String(f.Start||'').slice(0,10),end:String(f.End||f.Start||'').slice(0,10),venue:String(f.Venue||'').trim(),budget:Number(f.BudgetAllocated)||0,status:f.Status||''};})
+    ACTIVITIES=items.map(i=>{const f=i.fields||{};return{id:String(i.id),title:f.Title||'Untitled',start:String(f.Start||f.End||'').slice(0,10),end:String(f.End||f.Start||'').slice(0,10),venue:String(f.Venue||'').trim(),budget:Number(f.BudgetAllocated)||0,status:f.Status||''};})
       .filter(a=>a.start&&a.status!=='Cancelled');
   }catch(e){console.warn('Activities:',e);ACTIVITIES=[];}
   show('activityField',ACTIVITIES.length>0);
+  document.querySelectorAll('.actq').forEach(el=>el.placeholder=actPlaceholder());
   fillActivities($('activity'),$('venue').value,$('date').value);
   if(listId||DEMO)drawSheet();
 }
@@ -837,6 +838,12 @@ function fillActivities(el,business,date,want,query){
     +(rest.length?`<optgroup label="Other businesses">${rest.map(opt).join('')}</optgroup>`:'');
   if(cur&&![...el.options].some(o=>o.value===cur)){const a=ACTIVITIES.find(x=>x.id===cur);if(a)el.insertAdjacentHTML('beforeend',opt(a));}
   el.value=cur||'';
+}
+// Says how many activities Frank can see and how far back they go, so a missing one is easy to spot.
+function actPlaceholder(){
+  if(!ACTIVITIES?.length)return 'Search activities, e.g. NYE or Darwin';
+  const oldest=ACTIVITIES.reduce((m,a)=>a.start<m?a.start:m,ACTIVITIES[0].start);
+  return `Search ${ACTIVITIES.length} activities, back to ${fmtDate(oldest)}`;
 }
 const activityTitle=id=>ACTIVITIES?.find(a=>a.id===String(id))?.title||'';
 function openLink(id){
@@ -1124,7 +1131,7 @@ function bulkRowHtml(r){
       <div class="field full"><label>What to do</label><select onchange="bulkSet(${r.id},'action',this.value)">${acts.map(([v,l])=>`<option value="${esc(v)}"${v===r.action?' selected':''}>${esc(l)}</option>`).join('')}</select></div>
       ${attaching||r.action==='skip'?'':inp('date','Date','type="date"')+inp('amount','Total paid','inputmode="decimal"')+inp('gst','GST','inputmode="decimal"')+inp('invoice','Invoice number')+inp('supplier','Supplier')
         +sel('venue','Business',BUSINESSES.filter(b=>b[0]!=='Other'))+sel('category','Category',CATEGORIES.map(c=>[c]))+inp('purpose','Purpose')
-        +(ACTIVITIES?.length?`<div class="field full"><label>Marlin OS activity</label><input type="search" class="actq" id="bAct${r.id}Q" placeholder="Search activities, e.g. NYE or Darwin" aria-label="Search activities" oninput="bulkActs(${r.id})"><select id="bAct${r.id}" onchange="bulkSet(${r.id},'activity',this.value)"></select></div>`:'')}
+        +(ACTIVITIES?.length?`<div class="field full"><label>Marlin OS activity</label><input type="search" class="actq" id="bAct${r.id}Q" placeholder="${esc(actPlaceholder())}" aria-label="Search activities" oninput="bulkActs(${r.id})"><select id="bAct${r.id}" onchange="bulkSet(${r.id},'activity',this.value)"></select></div>`:'')}
     </div>`}
   </div>`;
 }
