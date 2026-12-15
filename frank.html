@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14416d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Frank">
+<title>Frank Finance</title>
+<link rel="stylesheet" href="design-system/tokens.css">
+<!--
+  Frank Finance, step 1: log a card purchase from a phone or computer.
+  - Sign-in: the same Microsoft 365 app registration as Marlin OS (index.html). This page's own
+    address must be added as a redirect URI on that registration (see docs/FRANK_FINANCE.md).
+  - The log: SharePoint list "Frank Finance Log" on the Marlin site (found by name, created on first use).
+  - Receipts: the site's Documents library, folder "Frank Finance/Receipts/<yyyy-mm>". That library
+    opens in the OneDrive app, so receipts can be browsed from a phone.
+  - ?demo=1 runs the page with no sign-in and saves nothing, for previews.
+-->
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--surface);color:var(--ink);font:500 16px/1.4 var(--font-sans)}
+  body{padding-bottom:env(safe-area-inset-bottom)}
+  .bar{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);padding:var(--space-3) var(--space-4);border-bottom:4px solid var(--line-strong)}
+  .bar img{height:30px;display:block}
+  .who{font:500 13px/1.3 var(--font-sans);color:var(--ink-muted);text-align:right}
+  .who button{margin-top:2px}
+  main{max-width:560px;margin:0 auto;padding:var(--space-4)}
+  h1{font:900 28px/1.05 var(--font-sans);text-transform:uppercase;color:var(--ink-brand);margin:var(--space-2) 0 var(--space-1)}
+  .lead{font:800 16px/1.35 var(--font-sans);color:var(--ink-brand);margin:0 0 var(--space-6)}
+  h2{font:800 18px/1.1 var(--font-sans);text-transform:uppercase;color:var(--ink-brand);margin:var(--space-8) 0 var(--space-3)}
+  label,.label{display:block;font:800 12px/1.2 var(--font-sans);letter-spacing:.04em;text-transform:uppercase;color:var(--ink-brand);margin:0 0 6px}
+  .field{margin-bottom:var(--space-4)}
+  .hint{font:500 13px/1.4 var(--font-sans);color:var(--ink-muted);margin-top:4px}
+  input,select,textarea{width:100%;font:500 16px/1.3 var(--font-sans);color:var(--ink);background:var(--surface);border:1px solid var(--ink-muted);border-radius:var(--radius-sm);padding:12px}
+  textarea{min-height:76px;resize:vertical}
+  input:focus,select:focus,textarea:focus,button:focus-visible,.drop:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-3)}
+  .money{position:relative}
+  .money span{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--ink-muted)}
+  .money input{padding-left:26px}
+  .check{display:flex;align-items:center;gap:8px;font:500 14px/1.3 var(--font-sans);text-transform:none;letter-spacing:0;color:var(--ink);margin-top:8px}
+  .check input{width:20px;height:20px}
+  button{font:800 14px/1 var(--font-sans);letter-spacing:.04em;text-transform:uppercase;border-radius:var(--radius-sm);cursor:pointer;padding:14px 18px;border:1px solid var(--accent)}
+  .primary{background:var(--accent);color:var(--on-accent);width:100%;padding:18px}
+  .primary:disabled{opacity:.55;cursor:default}
+  .secondary{background:var(--surface);color:var(--ink-brand)}
+  .link{background:none;border:none;padding:0;color:var(--navy-500);text-transform:none;letter-spacing:0;font:600 13px/1.3 var(--font-sans);text-decoration:underline}
+  .drop{border:2px dashed var(--ink-muted);border-radius:var(--radius-sm);background:var(--surface-alt);padding:var(--space-4);text-align:center}
+  .drop.over{border-color:var(--accent);background:var(--mist-500)}
+  .drop.bad{border-color:var(--attention)}
+  .drop .btns{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-2);margin-top:var(--space-3)}
+  .drop p{margin:0;color:var(--ink-muted);font-size:14px}
+  .preview{display:flex;align-items:center;gap:var(--space-3);text-align:left}
+  .preview img{width:72px;height:72px;object-fit:cover;border:1px solid var(--line)}
+  .preview .doc{width:72px;height:72px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);background:var(--surface);font:800 14px var(--font-sans);color:var(--ink-brand)}
+  .preview .name{font-weight:600;word-break:break-all;color:var(--ink)}
+  .msg{border-radius:var(--radius-sm);padding:var(--space-3) var(--space-4);margin:var(--space-4) 0;font-size:15px}
+  .msg.err{background:var(--attention-tint);color:var(--ink-brand);border-left:4px solid var(--attention)}
+  .msg.ok{background:var(--positive-tint);color:var(--ink-brand);border-left:4px solid var(--positive)}
+  .msg.info{background:var(--surface-alt);color:var(--ink-brand);border-left:4px solid var(--accent)}
+  .msg strong{display:block;margin-bottom:4px}
+  .req{color:var(--attention)}
+  .entries{border-top:1px solid var(--line)}
+  .entry{display:grid;grid-template-columns:1fr auto;gap:2px var(--space-3);padding:var(--space-3) 0;border-bottom:1px solid var(--line)}
+  .entry .sup{font-weight:700;color:var(--ink-brand)}
+  .entry .amt{font-weight:800;color:var(--ink-brand);text-align:right;font-variant-numeric:tabular-nums}
+  .entry .meta{font-size:13px;color:var(--ink-muted)}
+  .entry a{font-size:13px;color:var(--navy-500)}
+  .hidden{display:none!important}
+  .center{text-align:center}
+  .demo{background:var(--gold-100);color:var(--ink-brand);font:800 12px/1.2 var(--font-sans);letter-spacing:.04em;text-transform:uppercase;text-align:center;padding:6px}
+</style>
+</head>
+<body>
+<div class="demo hidden" id="demoBanner">Preview mode: nothing is saved</div>
+<header class="bar">
+  <img src="design-system/assets/logos/marlin-hospitality-horizontal-lines-navy.svg" alt="Marlin Hospitality">
+  <div class="who" id="who"></div>
+</header>
+
+<main>
+  <h1>Frank Finance</h1>
+  <p class="lead">Log a company card purchase and its receipt.</p>
+
+  <!-- Signed out -->
+  <section id="signedOut" class="hidden">
+    <p>Sign in with your Marlin Microsoft 365 account to log a purchase.</p>
+    <button class="primary" onclick="signIn()">Sign in with Microsoft</button>
+  </section>
+
+  <!-- First-time setup -->
+  <section id="setup" class="hidden">
+    <div class="msg info"><strong>Frank needs a one-time setup</strong>The shared log doesn't exist yet. This creates a SharePoint list called "Frank Finance Log" on the Marlin site. Receipts are saved in the site's Documents library, in a folder called "Frank Finance".</div>
+    <button class="primary" id="setupBtn" onclick="setUpLog()">Create the shared log</button>
+  </section>
+
+  <div id="status"></div>
+
+  <!-- The form -->
+  <form id="form" class="hidden" novalidate onsubmit="event.preventDefault();save()">
+    <div class="field">
+      <span class="label">Receipt or invoice <span class="req">*</span></span>
+      <div class="drop" id="drop" tabindex="0">
+        <div id="dropEmpty">
+          <p>Drop a photo or PDF here, or</p>
+          <div class="btns">
+            <button type="button" class="secondary" onclick="document.getElementById('camera').click()">Take photo</button>
+            <button type="button" class="secondary" onclick="document.getElementById('picker').click()">Choose file</button>
+          </div>
+          <p class="hint">Choose file lets you pick from your photos, files or OneDrive.</p>
+        </div>
+        <div id="dropFull" class="preview hidden">
+          <div id="thumb"></div>
+          <div style="flex:1;min-width:0">
+            <div class="name" id="fileName"></div>
+            <div class="hint" id="fileSize"></div>
+            <button type="button" class="link" onclick="clearFile()">Remove and choose another</button>
+          </div>
+        </div>
+      </div>
+      <input type="file" id="camera" accept="image/*" capture="environment" class="hidden">
+      <input type="file" id="picker" accept="image/*,application/pdf,.pdf,.heic,.heif" class="hidden">
+    </div>
+
+    <div class="field">
+      <label for="cardholder">Cardholder <span class="req">*</span></label>
+      <input id="cardholder" autocomplete="name">
+      <div class="hint">The person whose card was used.</div>
+    </div>
+
+    <div class="field">
+      <label for="venue">Venue <span class="req">*</span></label>
+      <select id="venue"></select>
+    </div>
+
+    <div class="row">
+      <div class="field">
+        <label for="date">Date <span class="req">*</span></label>
+        <input id="date" type="date">
+      </div>
+      <div class="field">
+        <label for="amount">Total paid <span class="req">*</span></label>
+        <div class="money"><span>$</span><input id="amount" inputmode="decimal" placeholder="0.00"></div>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="supplier">Supplier <span class="req">*</span></label>
+      <input id="supplier" placeholder="Who was paid">
+    </div>
+
+    <div class="field">
+      <label for="gst">GST <span class="req">*</span></label>
+      <div class="money"><span>$</span><input id="gst" inputmode="decimal" placeholder="0.00"></div>
+      <div class="hint">Filled in as one-eleventh of the total. Change it to match the receipt.</div>
+      <label class="check"><input type="checkbox" id="noGst"> No GST on this purchase</label>
+    </div>
+
+    <div class="field">
+      <label for="category">Category <span class="req">*</span></label>
+      <select id="category"></select>
+    </div>
+
+    <div class="field">
+      <label for="purpose">Purpose <span class="req">*</span></label>
+      <textarea id="purpose" placeholder="What it was for, e.g. Facebook ads for the NYE event"></textarea>
+    </div>
+
+    <div id="formMsg"></div>
+    <button type="submit" class="primary" id="saveBtn">Save purchase</button>
+  </form>
+
+  <!-- Saved -->
+  <section id="saved" class="hidden">
+    <div class="msg ok"><strong>Purchase saved</strong><span id="savedText"></span></div>
+    <button class="primary" onclick="newEntry()">Log another purchase</button>
+  </section>
+
+  <!-- My recent entries -->
+  <section id="recent" class="hidden">
+    <h2>Your recent purchases</h2>
+    <div class="entries" id="entries"></div>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js"></script>
+<script>
+// ═══ Config ═══
+// Same Microsoft 365 app registration and SharePoint site as Marlin OS (index.html).
+const CFG={clientId:'b7e650cb-f871-4884-b5ba-3f55c1d8d20b',authority:'https://login.microsoftonline.com/cafae2a4-6902-432a-9d2f-914bf980f181',redirectUri:window.location.origin+window.location.pathname};
+const SP_SITE='marlingroupaus.sharepoint.com,9932d19c-c701-44f9-9aa6-f6e64e2be3e8';
+const SCOPES=['User.Read','Sites.ReadWrite.All'];
+const LOG_LIST_NAME='Frank Finance Log';
+const RECEIPTS_FOLDER='Frank Finance/Receipts';
+const GRAPH='https://graph.microsoft.com/v1.0';
+
+// Venues and categories are stored as plain text, so this list can change without touching SharePoint.
+const VENUES=['The Left Bank','Whitfords Brewing Co','The Ravenswood','Hotel Darwin','HME','Mustang Bar'];
+// The first three feed the marketing hub (a later step). The rest are a starting list to confirm.
+const MARKETING_CATEGORIES=['Marketing & Advertising','Entertainment','Subscriptions & Software'];
+const CATEGORIES=[...MARKETING_CATEGORIES,'Food & Beverage','Repairs & Maintenance','Cleaning & Supplies','Equipment','Travel & Accommodation','Staff & Training','Office & Admin','Other'];
+
+// Columns created on first use. Supplier is the list's built-in Title column.
+const LOG_COLUMNS=[
+  {name:'Cardholder',text:{}},
+  {name:'LoggedBy',displayName:'Logged by',text:{}},
+  {name:'Venue',text:{}},
+  {name:'PurchaseDate',displayName:'Purchase date',dateTime:{format:'dateOnly'}},
+  {name:'Amount',displayName:'Total paid',currency:{locale:'en-AU'}},
+  {name:'GST',currency:{locale:'en-AU'}},
+  {name:'Category',text:{}},
+  {name:'Purpose',text:{allowMultipleLines:true}},
+  {name:'ReceiptLink',displayName:'Receipt',text:{allowMultipleLines:true}},
+  {name:'ReceiptFileId',displayName:'Receipt file ID',text:{}},
+  {name:'ReceiptName',displayName:'Receipt file name',text:{}},
+  {name:'Status',text:{}},
+  {name:'StatementPeriod',displayName:'Statement period',text:{}},
+];
+
+const DEMO=new URLSearchParams(location.search).has('demo');
+let msalApp=null,account=null,listId=null,driveId=null,file=null,gstTouched=false,demoEntries=[];
+
+// ═══ Helpers ═══
+const $=id=>document.getElementById(id);
+const show=(id,on=true)=>$(id).classList.toggle('hidden',!on);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=n=>'$'+Number(n||0).toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2});
+const parseMoney=v=>{const n=Number(String(v).replace(/[$,\s]/g,''));return isFinite(n)?Math.round(n*100)/100:NaN;};
+const todayISO=()=>{const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);};
+const fmtDate=iso=>iso?new Date(iso.slice(0,10)+'T00:00:00').toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'}):'';
+const fmtSize=b=>b>1048576?(b/1048576).toFixed(1)+' MB':Math.max(1,Math.round(b/1024))+' KB';
+function status(html,kind='info'){$('status').innerHTML=html?`<div class="msg ${kind}">${html}</div>`:'';}
+function formMsg(html,kind='err'){$('formMsg').innerHTML=html?`<div class="msg ${kind}">${html}</div>`:'';}
+
+async function token(){
+  try{return(await msalApp.acquireTokenSilent({scopes:SCOPES,account})).accessToken;}
+  catch(e){await msalApp.acquireTokenRedirect({scopes:SCOPES,account});throw new Error('Redirecting to sign in');}
+}
+async function graph(path,opts={}){
+  const t=await token();
+  const res=await fetch(path.startsWith('http')?path:GRAPH+path,{...opts,headers:{Authorization:'Bearer '+t,...(opts.body&&!(opts.body instanceof Blob)?{'Content-Type':'application/json'}:{}),...(opts.headers||{})}});
+  if(!res.ok){const text=await res.text();const err=new Error(`${res.status}: ${text.slice(0,300)}`);err.status=res.status;throw err;}
+  return res.status===204?null:res.json();
+}
+
+// ═══ Sign-in ═══
+async function init(){
+  fillChoices();
+  wireUpload();
+  if(DEMO){
+    show('demoBanner');
+    account={name:'Preview User',username:'preview@marlingroup.com.au'};
+    showWho();ready();return;
+  }
+  if(typeof msal==='undefined'){status('The Microsoft sign-in library did not load. Check your connection and reload the page.','err');return;}
+  msalApp=new msal.PublicClientApplication({auth:{clientId:CFG.clientId,authority:CFG.authority,redirectUri:CFG.redirectUri},cache:{cacheLocation:'localStorage'}});
+  await msalApp.initialize();
+  try{
+    const r=await msalApp.handleRedirectPromise();
+    account=r?.account||msalApp.getAllAccounts()[0]||null;
+  }catch(e){status('Sign-in did not finish: '+esc(e.message),'err');}
+  if(!account){show('signedOut');return;}
+  msalApp.setActiveAccount(account);
+  showWho();
+  await findLog();
+}
+function signIn(){msalApp.loginRedirect({scopes:SCOPES});}
+function signOut(){if(DEMO)return location.reload();msalApp.logoutRedirect({account});}
+function showWho(){$('who').innerHTML=`${esc(account.name||account.username)}<br><button class="link" onclick="signOut()">Sign out</button>`;}
+
+// ═══ The shared log ═══
+async function findLog(){
+  status('Opening the shared log…');
+  try{
+    const lists=await graph(`/sites/${SP_SITE}/lists?$select=id,displayName&$top=200`);
+    const found=lists.value.find(l=>l.displayName===LOG_LIST_NAME);
+    const drive=await graph(`/sites/${SP_SITE}/drive?$select=id`);
+    driveId=drive.id;
+    status('');
+    if(!found){show('setup');return;}
+    listId=found.id;
+    ready();
+  }catch(e){
+    if(e.message==='Redirecting to sign in')return;
+    status(e.status===403||e.status===401
+      ?'<strong>No access to the Marlin SharePoint site</strong>Ask Kimberley to give your account edit access to the site, then reload this page.'
+      :'Could not open the shared log: '+esc(e.message),'err');
+  }
+}
+async function setUpLog(){
+  $('setupBtn').disabled=true;$('setupBtn').textContent='Creating…';
+  try{
+    const created=await graph(`/sites/${SP_SITE}/lists`,{method:'POST',body:JSON.stringify({displayName:LOG_LIST_NAME,columns:LOG_COLUMNS,list:{template:'genericList'}})});
+    listId=created.id;
+    // Show the built-in Title column as "Supplier".
+    try{
+      const cols=await graph(`/sites/${SP_SITE}/lists/${listId}/columns?$select=id,name`);
+      const title=cols.value.find(c=>c.name==='Title');
+      if(title)await graph(`/sites/${SP_SITE}/lists/${listId}/columns/${title.id}`,{method:'PATCH',body:JSON.stringify({displayName:'Supplier'})});
+    }catch(e){console.warn('Rename Title:',e);}
+    show('setup',false);
+    status('<strong>Shared log created</strong>You can log the first purchase now.','ok');
+    ready();
+  }catch(e){
+    $('setupBtn').disabled=false;$('setupBtn').textContent='Create the shared log';
+    status('Could not create the log: '+esc(e.message),'err');
+  }
+}
+function ready(){
+  newEntry();
+  loadRecent();
+}
+
+// ═══ Form ═══
+function fillChoices(){
+  $('venue').innerHTML='<option value="">Choose a venue</option>'+VENUES.map(v=>`<option>${esc(v)}</option>`).join('');
+  $('category').innerHTML='<option value="">Choose a category</option>'+CATEGORIES.map(c=>`<option>${esc(c)}</option>`).join('');
+  $('amount').addEventListener('input',()=>{if(!gstTouched&&!$('noGst').checked)autoGst();});
+  $('gst').addEventListener('input',()=>{gstTouched=true;});
+  $('noGst').addEventListener('change',()=>{const no=$('noGst').checked;$('gst').disabled=no;if(no)$('gst').value='0.00';else{gstTouched=false;autoGst();}});
+}
+function autoGst(){const a=parseMoney($('amount').value);$('gst').value=isNaN(a)||!$('amount').value?'':(Math.round(a/11*100)/100).toFixed(2);}
+function newEntry(){
+  $('form').reset();
+  clearFile();
+  gstTouched=false;$('gst').disabled=false;
+  $('cardholder').value=account?.name||'';
+  $('date').value=todayISO();
+  const lastVenue=localStorage.getItem('frank.venue');if(lastVenue&&VENUES.includes(lastVenue))$('venue').value=lastVenue;
+  formMsg('');
+  show('saved',false);show('form');
+  $('saveBtn').disabled=false;$('saveBtn').textContent='Save purchase';
+}
+
+// ═══ Receipt upload (drag and drop, camera, file picker) ═══
+function wireUpload(){
+  const drop=$('drop');
+  ['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('over');}));
+  ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over');}));
+  drop.addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f)takeFile(f);});
+  // Stop a file dropped just outside the box from opening in the browser.
+  window.addEventListener('dragover',e=>e.preventDefault());
+  window.addEventListener('drop',e=>e.preventDefault());
+  $('camera').addEventListener('change',e=>{if(e.target.files[0])takeFile(e.target.files[0]);e.target.value='';});
+  $('picker').addEventListener('change',e=>{if(e.target.files[0])takeFile(e.target.files[0]);e.target.value='';});
+}
+function isPdf(f){return f.type==='application/pdf'||/\.pdf$/i.test(f.name);}
+function isImage(f){return f.type.startsWith('image/')||/\.(jpe?g|png|heic|heif|webp)$/i.test(f.name);}
+async function takeFile(f){
+  if(!isPdf(f)&&!isImage(f)){formMsg('That file type isn\'t supported. Use a photo (JPG, PNG, HEIC) or a PDF.');return;}
+  formMsg('');
+  $('drop').classList.remove('bad');
+  file=isImage(f)?await shrinkImage(f):f;
+  $('fileName').textContent=f.name||'Photo';
+  $('fileSize').textContent=fmtSize(file.size)+(file!==f?' (resized for upload)':'');
+  $('thumb').innerHTML=isPdf(file)?'<div class="doc">PDF</div>':`<img alt="Receipt preview" src="${URL.createObjectURL(file)}">`;
+  show('dropEmpty',false);show('dropFull');
+}
+function clearFile(){file=null;show('dropEmpty');show('dropFull',false);$('thumb').innerHTML='';}
+// Phone photos are often 3–8 MB. Resize to 2400px on the long side so uploads are quick on mobile
+// data and still easy to read. If the browser can't read the image (e.g. HEIC on some devices),
+// the original file is uploaded unchanged.
+async function shrinkImage(f){
+  try{
+    const bmp=await createImageBitmap(f,{imageOrientation:'from-image'});
+    const scale=Math.min(1,2400/Math.max(bmp.width,bmp.height));
+    if(scale===1&&f.size<1.5*1048576&&/jpe?g/i.test(f.type))return f;
+    const c=document.createElement('canvas');
+    c.width=Math.round(bmp.width*scale);c.height=Math.round(bmp.height*scale);
+    c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+    const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.85));
+    if(!blob||blob.size>=f.size)return f;
+    return new File([blob],(f.name||'receipt').replace(/\.[^.]+$/,'')+'.jpg',{type:'image/jpeg'});
+  }catch(e){return f;}
+}
+
+// ═══ Save ═══
+function readForm(){
+  const v={
+    cardholder:$('cardholder').value.trim(),
+    venue:$('venue').value,
+    date:$('date').value,
+    supplier:$('supplier').value.trim(),
+    amount:parseMoney($('amount').value),
+    gst:$('noGst').checked?0:parseMoney($('gst').value),
+    category:$('category').value,
+    purpose:$('purpose').value.trim(),
+  };
+  const missing=[];
+  if(!file)missing.push('receipt');
+  if(!v.cardholder)missing.push('cardholder');
+  if(!v.venue)missing.push('venue');
+  if(!v.date)missing.push('date');
+  if(!v.supplier)missing.push('supplier');
+  if(!$('amount').value||isNaN(v.amount)||v.amount<=0)missing.push('total paid');
+  if(!$('noGst').checked&&($('gst').value===''||isNaN(v.gst)))missing.push('GST');
+  if(!v.category)missing.push('category');
+  if(!v.purpose)missing.push('purpose');
+  return{v,missing};
+}
+async function save(){
+  const{v,missing}=readForm();
+  if(missing.length){
+    if(!file)$('drop').classList.add('bad');
+    formMsg(`<strong>A few things are missing</strong>Please add: ${esc(missing.join(', '))}.`);
+    return;
+  }
+  if(v.gst>v.amount){formMsg('GST can\'t be more than the total paid.');return;}
+  formMsg('');
+  $('saveBtn').disabled=true;$('saveBtn').textContent='Uploading receipt…';
+  try{
+    let receipt={webUrl:'#',id:'',name:file.name};
+    if(!DEMO)receipt=await uploadReceipt(v);
+    $('saveBtn').textContent='Saving…';
+    const fields={
+      Title:v.supplier,Cardholder:v.cardholder,LoggedBy:account.username,Venue:v.venue,
+      PurchaseDate:v.date,Amount:v.amount,GST:v.gst,Category:v.category,Purpose:v.purpose,
+      ReceiptLink:receipt.webUrl,ReceiptFileId:receipt.id,ReceiptName:receipt.name,Status:'Logged',
+    };
+    if(DEMO)demoEntries.unshift({fields:{...fields},createdDateTime:new Date().toISOString()});
+    else await graph(`/sites/${SP_SITE}/lists/${listId}/items`,{method:'POST',body:JSON.stringify({fields})});
+    localStorage.setItem('frank.venue',v.venue);
+    $('savedText').textContent=`${v.supplier}, ${money(v.amount)} for ${v.venue} on ${fmtDate(v.date)}. The receipt is in the shared Frank Finance folder.`;
+    show('form',false);show('saved');
+    window.scrollTo({top:0,behavior:'smooth'});
+    loadRecent();
+  }catch(e){
+    if(e.message==='Redirecting to sign in')return;
+    $('saveBtn').disabled=false;$('saveBtn').textContent='Save purchase';
+    formMsg(`<strong>Not saved</strong>${esc(e.message)}<br>Check your connection and try again. Nothing you typed has been lost.`);
+  }
+}
+// Receipts go to Documents/Frank Finance/Receipts/<yyyy-mm>/<date> <venue> <supplier> <amount>.<ext>.
+// Graph creates any missing folders on upload. Files over 4 MB use an upload session.
+async function uploadReceipt(v){
+  const ext=(file.name.match(/\.([a-z0-9]+)$/i)?.[1]||(isPdf(file)?'pdf':'jpg')).toLowerCase();
+  const clean=s=>s.replace(/[\\/:*?"<>|#%&{}~]+/g,' ').replace(/\s+/g,' ').trim().slice(0,60);
+  const name=`${v.date} ${clean(v.venue)} ${clean(v.supplier)} ${v.amount.toFixed(2)}.${ext}`;
+  const path=`${RECEIPTS_FOLDER}/${v.date.slice(0,7)}/${name}`.split('/').map(encodeURIComponent).join('/');
+  const base=`/drives/${driveId}/root:/${path}:`;
+  if(file.size<=4*1048576){
+    return graph(`${base}/content?@microsoft.graph.conflictBehavior=rename`,{method:'PUT',body:file,headers:{'Content-Type':file.type||'application/octet-stream'}});
+  }
+  const session=await graph(`${base}/createUploadSession`,{method:'POST',body:JSON.stringify({item:{'@microsoft.graph.conflictBehavior':'rename'}})});
+  const chunk=320*1024*10;let result=null;
+  for(let start=0;start<file.size;start+=chunk){
+    const end=Math.min(start+chunk,file.size);
+    const res=await fetch(session.uploadUrl,{method:'PUT',headers:{'Content-Range':`bytes ${start}-${end-1}/${file.size}`},body:file.slice(start,end)});
+    if(!res.ok&&res.status!==202)throw new Error('Upload failed: '+res.status);
+    if(res.status===200||res.status===201)result=await res.json();
+  }
+  return result;
+}
+
+// ═══ Recent entries (this person's last 10) ═══
+async function loadRecent(){
+  let items=[];
+  try{
+    if(DEMO)items=demoEntries;
+    else{
+      const me=(account.username||'').replace(/'/g,"''");
+      const r=await graph(`/sites/${SP_SITE}/lists/${listId}/items?$expand=fields&$top=500&$filter=fields/LoggedBy eq '${encodeURIComponent(me)}'`,{headers:{Prefer:'HonorNonIndexedQueriesWarningMayFailRandomly'}});
+      items=r.value.sort((a,b)=>String(b.createdDateTime).localeCompare(String(a.createdDateTime)));
+    }
+  }catch(e){console.warn('Recent:',e);return;}
+  const me=(account.username||'').toLowerCase();
+  const mine=items.filter(i=>(i.fields.LoggedBy||'').toLowerCase()===me).slice(0,10);
+  show('recent',mine.length>0);
+  $('entries').innerHTML=mine.map(i=>{const f=i.fields;return`<div class="entry">
+    <div class="sup">${esc(f.Title)}</div><div class="amt">${money(f.Amount)}</div>
+    <div class="meta">${esc(fmtDate(f.PurchaseDate))} · ${esc(f.Venue)} · ${esc(f.Category)}</div>
+    <div>${f.ReceiptLink&&f.ReceiptLink!=='#'?`<a href="${esc(f.ReceiptLink)}" target="_blank" rel="noopener">Receipt</a>`:''}</div>
+  </div>`;}).join('');
+}
+
+init();
+</script>
+</body>
+</html>
