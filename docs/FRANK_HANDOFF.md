@@ -170,7 +170,7 @@ and wait for "Deployment was successful."
 | MYOB | Accounts use MYOB AccountRight, a separate company file per business, Amex not on a bank feed, In Tray not used, account codes not to hand. Options: (1) account and tax codes on the form, (2) email each receipt to the matching business's In Tray, (3) an import file per business (Spend Money). Option 2 is on hold; option 3 needs the account codes |
 | Sarah's SharePoint access | She could not open the site earlier; confirm she can before relying on View statement |
 | Older OS activities | Reported missing in the activity list. The search box now says how many activities Frank sees and how far back; next step is to compare that with a named missing activity |
-| Statement reading | Improved (all pages, all card members, foreign purchases as one AUD line). Waiting on a real statement to confirm nothing is missed. A warning when the charges read don't add up to the statement total is still to build |
+| Statement reading | Improved (all pages, all card members, foreign purchases as one AUD line). Waiting on a real statement to confirm nothing is missed. |
 | Photo search (OS) | AI tagging switched on (Photo Tagging page). Next: tag a small folder, check the tags, then the rest of the library |
 | Azure trial | Upgrade to pay-as-you-go before it expires |
 | Who can edit | Everyone with site access can edit and delete; consider limiting to the owner, Kimberley and Sarah |
