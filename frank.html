@@ -376,7 +376,7 @@ const LOG_COLUMNS=[
 ];
 
 const DEMO=new URLSearchParams(location.search).has('demo');
-let msalApp=null,account=null,listId=null,listWebUrl='',ALL=[],laterItem=null,loadedAt=null,driveId=null,file=null,gstTouched=false,demoEntries=[];
+let PROFILE={},msalApp=null,account=null,listId=null,listWebUrl='',ALL=[],laterItem=null,loadedAt=null,driveId=null,file=null,gstTouched=false,demoEntries=[];
 
 function demoSeed(){
   const rows=[
@@ -500,7 +500,8 @@ async function setUpLog(){
     status('Could not create the log: '+esc(e.message),'err');
   }
 }
-function ready(){
+async function ready(){
+  await loadProfile();
   show('tabs');
   newEntry();
   route();
@@ -544,6 +545,28 @@ function newEntry(){
   formMsg('');
   show('saved',false);show('form');
   $('saveBtn').disabled=false;$('saveBtn').textContent='Save purchase';
+  prefillMe();
+}
+
+// Your details, filled in for you on any device: first what this device remembers from your last
+// save, then your most recent purchase in the shared log, then your Microsoft 365 profile.
+// Only empty fields are filled, so anything you've typed stays.
+function myLastEntry(){
+  const me=(account?.username||'').toLowerCase();
+  return ALL.filter(i=>(i.fields.LoggedBy||'').toLowerCase()===me)
+    .sort((a,b)=>String(b.createdDateTime).localeCompare(String(a.createdDateTime)))[0]?.fields||{};
+}
+function prefillMe(){
+  const last=myLastEntry();
+  if(!$('cardholder').value.trim())$('cardholder').value=last.Cardholder||PROFILE.displayName||account?.name||'';
+  if(!$('position').value.trim())$('position').value=last.CardholderPosition||PROFILE.jobTitle||'';
+  if((!$('card').value||$('card').value==='__new')&&last.Card&&[...$('card').options].some(o=>o.value===last.Card)){$('card').value=last.Card;show('newCard',false);}
+  const v=last.Venue&&venueOf(last);
+  if(!$('venue').value&&v&&VENUES.includes(v))$('venue').value=v;
+}
+async function loadProfile(){
+  if(DEMO){PROFILE={displayName:'Preview User',jobTitle:'Marketing Manager'};return;}
+  try{PROFILE=await graph('/me?$select=displayName,jobTitle')||{};}catch(e){console.warn('Profile:',e);}
 }
 
 // ═══ Receipt upload (drag and drop, camera, file picker) ═══
@@ -742,7 +765,7 @@ async function loadAll(){
   renderRecent();
   renderSheet();
   renderAccounts();
-  if(!$('form').classList.contains('hidden'))fillCards();
+  if(!$('form').classList.contains('hidden')){fillCards();prefillMe();}
 }
 
 // ═══ Recent entries (this person's last 10) ═══
