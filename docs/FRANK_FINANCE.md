@@ -8,9 +8,9 @@ Shared company credit card log for Marlin Hospitality. Page: `frank.html` (separ
 | --- | --- |
 | The log (one row per purchase) | SharePoint list **Frank Finance Log** on the Marlin site. Found by name; created from the page on first use. |
 | Card list (who holds each card) | SharePoint list **Frank Cards**: Card (Title, e.g. "Amex ending 1005"), Last 4 digits, Cardholder, Cardholder email, Position. Created when the first card is saved; managed on Frank's For accounts tab. A card used for the first time is added automatically (with the email only when people log their own card). |
-| Receipts and invoices | **Marketing Documents** library, folder `00. OS/Finance/Receipts/<yyyy-mm>/`. File name: `<date> <venue> <supplier> <amount>`. This library opens in the OneDrive app. |
+| Receipts and invoices | **Marketing Documents** library, folder `00. OS/Finance/Receipts/<yyyy-mm>/`. Folder month is the purchase's Month (changing it in Edit moves the file). File name: `<date> <venue> <supplier> <amount>`. This library opens in the OneDrive app. |
 
-Columns: Supplier (Title), Card used (e.g. "Amex ending 1006", last 4 digits only), Cardholder position, Invoice number, Cardholder, Logged by, Venue, Purchase date, Total paid, GST, Category, Purpose, Receipt (link), Receipt file ID, Receipt file name, Status, Statement period, OS activity ID, OS activity. Venue and Category are plain text so the choices can change in `frank.html` without changing SharePoint.
+Columns: Supplier (Title), Card used (e.g. "Amex ending 1006", last 4 digits only), Cardholder position, Invoice number, Cardholder, Logged by, Venue, Purchase date, Total paid, GST, Category, Purpose, Receipt (link), Receipt file ID, Receipt file name, Status, Statement period, OS activity ID, OS activity, Month (yyyy-mm: the month the purchase counts in; blank means the purchase date's month). Venue and Category are plain text so the choices can change in `frank.html` without changing SharePoint.
 
 ## One-time setup
 
