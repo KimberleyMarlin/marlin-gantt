@@ -1951,6 +1951,12 @@ async function readStatement(f){
     useStatement(st,f.name);
   }catch(e){if(e.message!=='Redirecting to sign in')stmtNote('Could not read the statement: '+esc(e.message),'err');}
 }
+function gapText(){
+  const g=STATEMENT?.gap||0;if(Math.abs(g)<0.005)return'';
+  return g>0
+    ?`<strong>${money(g)} of charges weren't read.</strong> The charges Frank read add up to ${money(STATEMENT.readTotal)}, but the statement's total new charges are ${money(STATEMENT.stated)}. Look in the PDF for a charge not in the list below: another card member's section, a fee, an overseas purchase, or a charge on the last page. When you find it, log it on the Log a purchase tab.`
+    :`<strong>The charges read are ${money(-g)} more than the statement total.</strong> The charges Frank read add up to ${money(STATEMENT.readTotal)}, but the statement's total new charges are ${money(STATEMENT.stated)}. A charge may have been read twice, or a refund read as a charge: compare the list below with the PDF.`;
+}
 function useStatement(st,fileName){
   const charges=st.lines.filter(l=>!l.isCredit);
   if(!charges.length)return stmtNote('No charges were found in this statement.','err');
@@ -1960,15 +1966,19 @@ function useStatement(st,fileName){
   const known=[...new Set([...CARDS.map(c=>c.label),...ALL.map(i=>i.fields.Card)].filter(Boolean))];
   const card=(digits&&known.find(c=>{const m=c.match(/(\d{4})\s*$/);return m&&digits.endsWith(m[1]);}))
     ||(digits?`${st.issuer&&/visa|master/i.test(st.issuer)?st.issuer.replace(/card/i,'').trim():'Amex'} ending ${digits.slice(-4)}`:$('aCard').value);
-  const total=st.totalNewCharges||charges.reduce((t,l)=>t+Number(l.amount),0).toFixed(2);
-  STATEMENT={card,date:st.statementDate||dates[dates.length-1],from:dates[0],total,lines:charges,fileName};
+  const readTotal=Math.round(charges.reduce((t,l)=>t+Number(l.amount),0)*100)/100;
+  const stated=st.totalNewCharges!=null&&st.totalNewCharges!==''&&!isNaN(Number(st.totalNewCharges))?Number(st.totalNewCharges):null;
+  const total=stated!=null?stated.toFixed(2):readTotal.toFixed(2);
+  // The statement's own total against the charges read from it: a gap means a charge was missed (or read twice).
+  const gap=stated!=null?Math.round((stated-readTotal)*100)/100:0;
+  STATEMENT={card,date:st.statementDate||dates[dates.length-1],from:dates[0],total,lines:charges,fileName,readTotal,stated,gap};
   renderAccounts();
   // From the day after the previous closing date, or the first charge if that is earlier.
   const pf=periodOf(stmtMonthOf(STATEMENT.date)).from;if(STATEMENT.from>pf)STATEMENT.from=pf;
   $('aMonth').value='';
   $('aCard').value=card;$('aFrom').value=STATEMENT.from;$('aTo').value=STATEMENT.date;$('aStatement').value=total;fillStmtMonths();
   drawAccounts();
-  stmtNote(`<strong>Statement read: ${esc(card)}, ${esc(fmtDate(STATEMENT.date))}</strong>${charges.length} charges, total ${money(total)}.${st.skipped?` ${st.skipped} line${st.skipped===1?'':'s'} couldn't be read: check them against the PDF.`:''} The check is below.`,'ok');
+  stmtNote(`<strong>Statement read: ${esc(card)}, ${esc(fmtDate(STATEMENT.date))}</strong>${charges.length} charges, total ${money(total)}.${st.skipped?` ${st.skipped} line${st.skipped===1?'':'s'} couldn't be read: check them against the PDF.`:''} ${Math.abs(gap)>=0.005?`<br>${gapText()}`:stated!=null?'The charges add up to the statement total.':''} The check is below.`,Math.abs(gap)>=0.005||st.skipped?'err':'ok');
 }
 // CSV from the card's website. Finds the date, description and amount columns by their headings.
 function parseCsvText(text){
@@ -2048,7 +2058,7 @@ function drawMatch(){
       <td>${esc(f.Title)}, ${esc(venueOf(f))}<div class="hint">${esc(f.Cardholder||'')}</div></td><td class="st att">Not on statement</td>`};}),
   ].sort((a,b)=>a.date.localeCompare(b.date));
   const allGood=!notLogged.length&&!notOnStatement.length&&!noReceipt;
-  box.innerHTML=`<div class="todo${allGood?' ok':''}"><h3>Statement check: ${matched.length} of ${STATEMENT.lines.length} charges matched</h3>
+  box.innerHTML=`${Math.abs(STATEMENT.gap||0)>=0.005?`<div class="msg err">${gapText()}</div>`:''}<div class="todo${allGood&&!(Math.abs(STATEMENT.gap||0)>=0.005)?' ok':''}"><h3>Statement check: ${matched.length} of ${STATEMENT.lines.length} charges matched</h3>
     ${notLogged.length>1?`<div class="actions" style="margin:0 0 var(--space-2)"><button type="button" class="primary small" onclick="logAllMissing()">Log all ${notLogged.length} missing charges</button></div>`:''}
     <p class="hint" style="margin:0 0 var(--space-2)">${allGood?'Every charge is logged with a receipt, and nothing extra is logged.':[notLogged.length?`${notLogged.length} charge${notLogged.length===1?' is':'s are'} on the statement but not logged`:'',noReceipt?`${noReceipt} matched purchase${noReceipt===1?' has':'s have'} no receipt`:'',notOnStatement.length?`${notOnStatement.length} logged purchase${notOnStatement.length===1?' is':'s are'} not on this statement`:''].filter(Boolean).join(' · ')+'.'}</p>
     <div class="scroll"><table class="sheet mtable"><thead><tr><th>Date</th><th>On the statement</th><th class="num">Amount</th><th>In the log</th><th>Check</th></tr></thead><tbody>${rows.map(r=>`<tr>${r.html}</tr>`).join('')}</tbody></table></div></div>`;

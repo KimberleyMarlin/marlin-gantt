@@ -81,3 +81,7 @@ A full handoff (setup, storage, Azure, open items) is in `docs/FRANK_HANDOFF.md`
 ## Statement month
 
 Statements close on the 29th (`STATEMENT_DAY` in `frank.html`; the 28th in a short February). The For accounts tab opens on the latest statement that has closed, from the previous 29th to the 29th (for example 29 Oct to 29 Nov). Purchases on this card dated in that period but filed under another month are listed above the form, with a button to file them all under the statement month (their receipts move too). **Statement month** picks any of the last 12 statements and lists the purchases filed under that month (each purchase's Month, changed in Edit), whatever their exact date. Changing the dates by hand shows "Other dates" and lists the purchases dated between them. Reading a statement sets its own dates.
+
+## Statement total check
+
+When a statement PDF is read, Frank adds up the charges it read and compares them with the statement's own total new charges. If they differ, a warning above the statement check says by how much: charges not read (look for another card member's section, a fee, an overseas purchase, or the last page), or more read than the total (a charge read twice, or a refund read as a charge). A CSV has no total, so it isn't checked.
