@@ -39,10 +39,13 @@ export const STATEMENT_SYSTEM_PROMPT = `You read credit card statements (mostly 
 - statement_date: as YYYY-MM-DD.
 - card_last_digits: the last digits of the card or membership number that are shown (for example "31005" from XXXX-XXXXXX-31005).
 - cardholder: the card member's name as printed.
-- total_new_charges: the statement's total of new transactions or new debits, as a plain number with two decimals and no currency sign.
-- lines: every transaction line in the order printed, across all pages, including payments and credits.
+- total_new_charges: the statement's total of new charges (new debits or purchases), before payments and credits are taken off, as a plain number with two decimals and no currency sign. If the statement only shows a net figure, return that.
+- lines: every transaction line in the order printed, on every page, including payments and credits. Read every page to the end before answering; statements often continue a list on the next page.
+  - Include the lines for every card member on the statement (Amex lists each card's transactions under its own heading), and fee lines such as foreign transaction fees and late fees as lines of their own.
+  - A foreign currency purchase takes several printed rows (merchant, foreign amount, conversion rate): it is one line, with the Australian dollar amount.
+  - Leave out balances, subtotals, totals, minimum payment, interest rate notes and rewards points.
   - date: YYYY-MM-DD. Statements often print only day and month; take the year from the statement date, and use the previous year for a December line on a January statement.
-  - description: the merchant text as printed on the line's first row (for example "FACEBK *YPKFBBWXW4 DUBLIN").
+  - description: the merchant text as printed on the line's first row (for example "FACEBK *YPKFBBWXW4 DUBLIN"), with the place if it is printed.
   - amount: a plain positive number with two decimals.
   - is_credit: true for payments, refunds and anything marked CR.`;
 

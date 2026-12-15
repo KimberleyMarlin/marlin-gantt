@@ -56,3 +56,14 @@ Each purchase can be linked to an activity in the OS (the campaigns list, `LIST_
 "Upload them all at once" on the Log a purchase tab takes up to 30 photos or PDFs. Each is read (two at a time) and listed for checking. Each receipt can be saved as a new purchase, attached to a purchase already in the log that has no receipt (same amount within 5 days, offered first), or skipped (offered first when the same supplier and amount already has a receipt). One card and an optional business apply to all of them.
 
 Ticking "Email accounts when they're saved" sends one email (Microsoft Graph `me/sendMail`, from the person's own mailbox, so it is in their Sent Items) listing the receipts saved, the total and GST, with links to each receipt, the month folders and Frank's For accounts tab. The address is remembered on the device. The first time, Microsoft asks the person to allow Frank to send email (`Mail.Send`); if the tenant needs an administrator to approve that, Frank offers the same email in the person's email app instead.
+
+## Notifying accounts
+
+When a statement is finalised (the balance is $0.00), enter the accounts email address once (Frank remembers it) and click **Notify accounts**. Frank emails them from your own Outlook with:
+
+- the card, statement date, total and whether it balances;
+- a **View statement** button. It opens Frank on that card and statement after they sign in with their Marlin Microsoft account.
+
+It then marks those purchases as sent to accounts. On the form, **Download PDF** and **Download Excel form** save a copy. The first time, Microsoft asks you to allow Frank to send email.
+
+The person receiving it needs access to the Marketing SharePoint site to see the form and receipts.
