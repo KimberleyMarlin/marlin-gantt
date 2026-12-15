@@ -118,6 +118,9 @@
   .recon .v.att{color:var(--attention)}
   .recon .v.pos{color:var(--positive)}
   .bthumb.none{font-size:11px;text-align:center;color:var(--ink-muted);cursor:default}
+  .sprow{border-left:3px solid var(--line);padding:0 0 0 var(--space-3);margin:0 0 var(--space-4)}
+  .sphead{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:var(--space-2)}
+  .pos{color:var(--positive)}.att{color:var(--attention)}
   .actions{display:flex;flex-wrap:wrap;gap:var(--space-2);margin:var(--space-4) 0}
   .emailrow{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--space-2);margin:0 0 var(--space-4)}
   .emailrow>div{flex:1 1 240px;max-width:360px}
@@ -384,6 +387,7 @@
     </div>
     <div class="filters">
       <div><label for="aCard">Card</label><select id="aCard"></select></div>
+      <div><label for="aMonth">Statement month</label><select id="aMonth"></select></div>
       <div><label for="aFrom">Statement from</label><input id="aFrom" type="date"></div>
       <div><label for="aTo">Statement date</label><input id="aTo" type="date"></div>
     </div>
@@ -453,6 +457,7 @@
         <div class="field"><label for="eCard">Card used</label><select id="eCard"></select></div>
         <div class="field"><label for="eCardholder">Cardholder</label><input id="eCardholder"></div>
       </div>
+      <div class="field"><div class="hint" id="eSplitNote"></div><div class="actions" style="margin:var(--space-1) 0 0"><button type="button" class="secondary small" onclick="openSplit(editItem.id)" id="eSplitBtn">Split across businesses or activities</button></div></div>
       <div class="field hidden" id="eActField"><label for="eActivity">Marlin OS activity</label><input type="search" id="eActivityQ" class="actq" placeholder="Search activities" aria-label="Search activities"><select id="eActivity"></select></div>
       <div class="field" id="eFileField">
         <label for="eFile">Receipt file name</label>
@@ -462,6 +467,20 @@
       </div>
       <div id="eMsg"></div>
       <div class="actions"><button type="submit" class="primary" id="eSave">Save changes</button><button type="button" class="secondary" onclick="closeEdit()">Cancel</button></div>
+    </div>
+  </form>
+</div>
+
+<div id="splitDlg" class="viewer hidden" role="dialog" aria-modal="true" aria-labelledby="spTitle">
+  <form class="vpanel" style="width:min(640px,100%)" novalidate onsubmit="event.preventDefault();saveSplit()">
+    <div class="vbar"><div><div class="t" id="spTitle">Split across businesses or activities</div><div class="hint" id="spSub"></div></div><button type="button" class="secondary small" onclick="closeSplit()">Cancel</button></div>
+    <div style="padding:var(--space-4);overflow:auto">
+      <p class="hint" style="margin-top:0">Give each part its business, amount and activity. The GST is shared in proportion. Every part keeps the same receipt, and shows on its own line for accounts. Remove all but one part to undo a split.</p>
+      <div id="spRows"></div>
+      <div class="actions" style="margin:var(--space-2) 0"><button type="button" class="secondary small" onclick="splitAdd()">Add another part</button><button type="button" class="secondary small" onclick="splitEven()">Split evenly</button></div>
+      <div id="spLeft" class="hint"></div>
+      <div id="spMsg"></div>
+      <div class="actions"><button type="submit" class="primary" id="spSave">Save split</button><button type="button" class="secondary" onclick="closeSplit()">Cancel</button></div>
     </div>
   </form>
 </div>
@@ -563,6 +582,8 @@ const LOG_COLUMNS=[
   {name:'ActivityId',displayName:'OS activity ID',text:{}},
   {name:'Month',displayName:'Month (yyyy-mm)',text:{}},
   {name:'Activity',displayName:'OS activity',text:{}},
+  {name:'SplitGroup',displayName:'Split group',text:{}},
+  {name:'SplitTotal',displayName:'Split from total',currency:{locale:'en-AU'}},
 ];
 
 const DEMO=new URLSearchParams(location.search).has('demo');
@@ -1111,7 +1132,7 @@ function pumpBulk(){
 function bulkMatch(r){
   const amt=parseMoney(r.f.amount),d=r.f.date;
   if(isNaN(amt)||!d){r.matches=[];r.dup=null;return;}
-  const near=i=>{const pd=(i.fields.PurchaseDate||'').slice(0,10);return pd&&Math.abs(dayDiff(pd,d))<=MATCH_DAYS&&Math.abs((Number(i.fields.Amount)||0)-amt)<0.005;};
+  const near=i=>{const pd=(i.fields.PurchaseDate||'').slice(0,10);return isLead(i)&&pd&&Math.abs(dayDiff(pd,d))<=MATCH_DAYS&&Math.abs(unitAmount(i)-amt)<0.005;};
   const taken=new Set(BULK.filter(x=>x!==r&&x.action.startsWith('attach:')).map(x=>x.action.slice(7)));
   r.matches=ALL.filter(i=>!hasReceipt(i.fields)&&near(i)&&!taken.has(String(i.id)));
   r.dup=ALL.find(i=>hasReceipt(i.fields)&&near(i)&&(i.fields.Title||'').trim().toLowerCase()===String(r.f.supplier).trim().toLowerCase())||null;
@@ -1180,8 +1201,11 @@ async function saveBulk(){
         let up={webUrl:'#',id:'',name:r.file.name};
         if(!DEMO)up=await uploadReceipt({date:(x.PurchaseDate||todayISO()).slice(0,10),month:monthOf(x),venue:venueOf(x),supplier:x.Title||'Receipt',amount:Number(x.Amount)||0},r.file);
         const fields={ReceiptLink:up.webUrl,ReceiptFileId:up.id,ReceiptName:up.name,...(!x.InvoiceNumber&&f.invoice?{InvoiceNumber:f.invoice}:{}),...(!x.ActivityId&&f.activity?{ActivityId:f.activity,Activity:activityTitle(f.activity)}:{})};
-        if(DEMO){Object.assign(x,fields);DEMO_FILES[item.id]=r.file;}
-        else await graph(`/sites/${SP_SITE}/lists/${listId}/items/${item.id}/fields`,{method:'PATCH',body:JSON.stringify(fields)});
+        for(const part of splitParts(item)){
+          const pf=part===item?fields:{ReceiptLink:fields.ReceiptLink,ReceiptFileId:fields.ReceiptFileId,ReceiptName:fields.ReceiptName};
+          if(DEMO){Object.assign(part.fields,pf);DEMO_FILES[part.id]=r.file;}
+          else await graph(`/sites/${SP_SITE}/lists/${listId}/items/${part.id}/fields`,{method:'PATCH',body:JSON.stringify(pf)});
+        }
         attached++;r.note=`Attached to ${x.Title}, ${money(x.Amount)}.`;
         done.push({date:(x.PurchaseDate||'').slice(0,10),supplier:x.Title,venue:venueOf(x),amount:Number(x.Amount)||0,gst:Number(x.GST)||0,link:up.webUrl,month:monthOf(x)});if(up.parentReference?.id)folders.add(up.parentReference.id);
       }else{
@@ -1570,16 +1594,16 @@ function drawSheet(){
   if(!rows.length){$('sheet').innerHTML=`<tbody><tr><td class="empty">${ALL.length?'No purchases match these filters.':'No purchases logged yet.'}</td></tr></tbody>`;return;}
   $('sheet').innerHTML=`<thead><tr><th>Date</th><th>Cardholder</th><th>Business</th><th>Supplier</th><th>Category</th><th>Purpose</th><th class="num">Total paid</th><th class="num">GST</th><th>Receipt</th><th>Status</th></tr></thead>
   <tbody>${rows.map(f=>`<tr>
-    <td class="nowrap">${esc(fmtDate(f.PurchaseDate))}${monthOf(f)!==monthKey(f.PurchaseDate)?`<div class="hint">Counted in ${esc(monthLabel(monthOf(f)))}</div>`:''}</td><td>${esc(f.Cardholder)}<div class="hint">${esc(f.Card||'')}</div></td><td>${esc(venueOf(f))}</td><td>${esc(f.Title)}</td>
+    <td class="nowrap">${esc(fmtDate(f.PurchaseDate))}${monthOf(f)!==monthKey(f.PurchaseDate)?`<div class="hint">Counted in ${esc(monthLabel(monthOf(f)))}</div>`:''}</td><td>${esc(f.Cardholder)}<div class="hint">${esc(f.Card||'')}</div></td><td>${esc(venueOf(f))}</td><td>${esc(f.Title)}${f.SplitGroup?`<div class="hint">${esc(splitNote(ALL.find(i=>i.fields===f)))}</div>`:''}</td>
     <td>${esc(f.Category)}</td><td>${esc(f.Purpose)}${f.InvoiceNumber?`<div class="hint">Invoice ${esc(f.InvoiceNumber)}</div>`:''}${ACTIVITIES?.length?`<div class="hint">${f.ActivityId?`Activity: ${esc(activityTitle(f.ActivityId)||f.Activity)} <button type="button" class="rlink" onclick="openLink('${esc(idOf(f))}')">Change</button>`:`<button type="button" class="rlink" onclick="openLink('${esc(idOf(f))}')">Link to an activity</button>`}</div>`:''}</td><td class="num">${money(f.Amount)}</td><td class="num">${money(f.GST)}</td>
     <td>${hasReceipt(f)?`<button type="button" class="rlink" onclick="viewReceipt('${esc(idOf(f))}')">View</button>`:'<span class="flag">Missing</span>'}</td>
-    <td>${esc(f.Status||'Logged')}<div class="nowrap"><button type="button" class="rlink" onclick="openEdit('${esc(idOf(f))}')">Edit</button><button type="button" class="rlink del" onclick="deleteEntry('${esc(idOf(f))}')">Delete</button></div></td></tr>`).join('')}</tbody>
+    <td>${esc(f.Status||'Logged')}<div class="nowrap"><button type="button" class="rlink" onclick="openEdit('${esc(idOf(f))}')">Edit</button><button type="button" class="rlink" style="margin-left:var(--space-2)" onclick="openSplit('${esc(idOf(f))}')">Split</button><button type="button" class="rlink del" onclick="deleteEntry('${esc(idOf(f))}')">Delete</button></div></td></tr>`).join('')}</tbody>
   <tfoot><tr><td colspan="6">${rows.length} purchase${rows.length===1?'':'s'}</td><td class="num">${money(total)}</td><td class="num">${money(gst)}</td><td colspan="2"></td></tr></tfoot>`;
 }
 
 // ═══ Outstanding ═══
 function drawOutstanding(){
-  const noReceipt=ALL.filter(i=>!hasReceipt(i.fields));
+  const noReceipt=ALL.filter(i=>!hasReceipt(i.fields)&&isLead(i));
   const groups={};
   ALL.filter(i=>i.fields.Status!==SENT).forEach(i=>{const f=i.fields,k=`${f.Card||'Card not recorded'}|${monthOf(f)}`;(groups[k]=groups[k]||[]).push(f);});
   const unsent=Object.entries(groups).sort((a,b)=>b[0].split('|')[1].localeCompare(a[0].split('|')[1]));
@@ -1588,7 +1612,7 @@ function drawOutstanding(){
   if(wrong.length)html+=`<div class="todo"><h3>${wrong.length} purchase${wrong.length===1?' is':'s are'} filed under the wrong month</h3><p class="hint" style="margin-top:0">They were filed under the month they were logged in, not the month on the receipt: ${wrong.slice(0,6).map(i=>`${esc(i.fields.Title)} ${money(i.fields.Amount)} (${esc(fmtDate(i.fields.PurchaseDate))}, filed in ${esc(monthLabel(i.fields.Month))})`).join(', ')}${wrong.length>6?' and more':''}.</p><button type="button" class="secondary small" id="fixMonthBtn" onclick="fixMonths()">Move ${wrong.length===1?'it':'them'} to the purchase month</button></div>`;
   if(old)html+=`<div class="todo"><h3>${old} receipt${old===1?' is':'s are'} in the old folder</h3><p class="hint" style="margin-top:0">Earlier receipts were saved in 00. OS > Finance > Receipts. Receipts now go in 00. Marketing OS Files > Finance, in a folder for each month.</p><button type="button" class="secondary small" id="moveOldBtn" onclick="moveOldReceipts()">Move ${old===1?'it':'them'} to the new folders</button></div>`;
   html+=noReceipt.length?`<div class="todo"><h3>Receipts to add (${noReceipt.length})</h3>${noReceipt.map(i=>{const f=i.fields;return`<div class="item">
-      <div class="what"><b>${esc(f.Title)}</b>, ${money(f.Amount)} · ${esc(fmtDate(f.PurchaseDate))} · ${esc(venueOf(f))}<div class="hint">${esc(f.Cardholder)}${f.Card?' · '+esc(f.Card):''}</div></div>
+      <div class="what"><b>${esc(f.Title)}</b>, ${money(unitAmount(i))} · ${esc(fmtDate(f.PurchaseDate))} · ${esc(splitParts(i).map(x=>venueOf(x.fields)).join(', '))}<div class="hint">${esc(f.Cardholder)}${f.Card?' · '+esc(f.Card):''}</div></div>
       <button type="button" class="secondary small" onclick="addLater('${esc(i.id)}')">Add receipt</button></div>`;}).join('')}</div>`
     :'<div class="todo ok"><h3>Every purchase has a receipt</h3></div>';
   html+=unsent.length?`<div class="todo"><h3>Not yet sent to accounts</h3>${unsent.map(([k,list])=>{const[card,m]=k.split('|');return`<div class="item">
@@ -1597,13 +1621,30 @@ function drawOutstanding(){
     :'<div class="todo ok"><h3>Everything has been sent to accounts</h3></div>';
   $('outstanding').innerHTML=html;
 }
+// Statements close on the 29th (the 28th in a short February). A statement month runs from the
+// day after the previous closing date to its own closing date, e.g. 30 Oct to 29 Nov.
+const STATEMENT_DAY=29;
+const isoDate=x=>`${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`;
+function closeOf(k){const[y,m]=k.split('-').map(Number);return isoDate(new Date(y,m-1,Math.min(STATEMENT_DAY,new Date(y,m,0).getDate())));}
+const periodOf=k=>({from:addDays(closeOf(shiftMonth(k,-1)),1),to:closeOf(k)});
+// The statement a purchase date falls in.
+const stmtMonthOf=d=>{const k=monthKey(d);return d>closeOf(k)?shiftMonth(k,1):k;};
+// The latest statement that has closed.
+const lastClosed=()=>{const t=todayISO(),k=monthKey(t);return t>=closeOf(k)?k:shiftMonth(k,-1);};
+function fillStmtMonths(){
+  const el=$('aMonth'),from=$('aFrom').value,to=$('aTo').value,last=lastClosed();
+  const keys=[];for(let n=-12;n<=1;n++)keys.push(shiftMonth(last,n));
+  const sel=keys.find(k=>{const p=periodOf(k);return p.from===from&&p.to===to;})||'';
+  el.innerHTML=(sel?'':'<option value="">Other dates</option>')+keys.reverse().map(k=>{const p=periodOf(k);return`<option value="${k}">${esc(monthLabel(k))} (${esc(fmtDate(p.from))} to ${esc(fmtDate(p.to))})</option>`;}).join('');
+  el.value=sel;
+}
+function setStmtMonth(k){const p=periodOf(k);$('aFrom').value=p.from;$('aTo').value=p.to;fillStmtMonths();}
 function openAccounts(card,month){
   $('aCard').value=card;
-  // The form lists purchases by purchase date, so cover the dates of the purchases filed under this month.
+  // Open on the statement of the latest purchase filed under this month, stretched back to its earliest one.
   const dates=ALL.filter(i=>i.fields.Status!==SENT&&(i.fields.Card||'Card not recorded')===card&&monthOf(i.fields)===month).map(i=>(i.fields.PurchaseDate||'').slice(0,10)).filter(Boolean).sort();
-  if(dates.length){const a=monthKey(dates[0]),b=monthKey(dates[dates.length-1]),[y,mo]=b.split('-').map(Number);
-    $('aFrom').value=`${a}-01`;$('aTo').value=`${b}-${String(new Date(y,mo,0).getDate()).padStart(2,'0')}`;go('accounts');drawAccounts();return;}
-  if(month){const[y,mo]=month.split('-').map(Number);const last=new Date(y,mo,0).getDate();$('aFrom').value=`${month}-01`;$('aTo').value=`${month}-${String(last).padStart(2,'0')}`;}
+  setStmtMonth(dates.length?stmtMonthOf(dates[dates.length-1]):month);
+  if(dates.length&&dates[0]<$('aFrom').value){$('aFrom').value=dates[0];fillStmtMonths();}
   go('accounts');drawAccounts();
 }
 // Add a receipt to a purchase that was logged without one.
@@ -1614,10 +1655,12 @@ async function attachLater(f){
   status('Uploading receipt…');
   try{
     let r={webUrl:'#',id:'',name:file.name};
-    if(!DEMO)r=await uploadReceipt({date:(x.PurchaseDate||todayISO()).slice(0,10),month:monthOf(x),venue:venueOf(x),supplier:x.Title||'Receipt',amount:Number(x.Amount)||0},file);
+    if(!DEMO)r=await uploadReceipt({date:(x.PurchaseDate||todayISO()).slice(0,10),month:monthOf(x),venue:venueOf(x),supplier:x.Title||'Receipt',amount:unitAmount(item)},file);
     const fields={ReceiptLink:r.webUrl,ReceiptFileId:r.id,ReceiptName:r.name};
-    if(DEMO){Object.assign(item.fields,fields);DEMO_FILES[item.id]=file;}
-    else await graph(`/sites/${SP_SITE}/lists/${listId}/items/${item.id}/fields`,{method:'PATCH',body:JSON.stringify(fields)});
+    for(const part of splitParts(item)){
+      if(DEMO){Object.assign(part.fields,fields);DEMO_FILES[part.id]=file;}
+      else await graph(`/sites/${SP_SITE}/lists/${listId}/items/${part.id}/fields`,{method:'PATCH',body:JSON.stringify(fields)});
+    }
     status(`<strong>Receipt added</strong>${esc(x.Title)}, ${money(x.Amount)}.`,'ok');
     loadAll();
   }catch(e){if(e.message!=='Redirecting to sign in')status('Could not add the receipt: '+esc(e.message),'err');}
@@ -1631,18 +1674,16 @@ function renderAccounts(){
   const el=$('aCard'),cur=el.value;
   el.innerHTML=cards.map(c=>`<option value="${esc(c)}">${esc(cardText(c))}</option>`).join('')+(ALL.some(i=>!i.fields.Card)?'<option value="">Card not recorded</option>':'');
   if([...el.options].some(o=>o.value===cur))el.value=cur;
-  if(!$('aTo').value){
-    // Default to last month: Amex statements close near month end.
-    const d=new Date();const y=d.getFullYear(),m=d.getMonth();const first=new Date(y,m-1,1),last=new Date(y,m,0);
-    const iso=x=>`${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`;
-    $('aFrom').value=iso(first);$('aTo').value=iso(last);
-  }
-  if(!accWired){['aCard','aFrom','aTo','aStatement'].forEach(id=>$(id).addEventListener('input',drawAccounts));accWired=true;}
+  // Default: the latest statement that has closed.
+  if(!$('aTo').value)setStmtMonth(lastClosed());
+  if(!accWired){['aCard','aFrom','aTo','aStatement'].forEach(id=>$(id).addEventListener('input',drawAccounts));
+    ['aFrom','aTo'].forEach(id=>$(id).addEventListener('change',fillStmtMonths));
+    $('aMonth').addEventListener('change',()=>{if($('aMonth').value){setStmtMonth($('aMonth').value);drawAccounts();}});accWired=true;}
   const open=JSON.parse(sessionStorage.getItem('frank.open')||'null');
   if(open){
     sessionStorage.removeItem('frank.open');
     if(![...el.options].some(o=>o.value===open.card))el.insertAdjacentHTML('beforeend',`<option value="${esc(open.card)}">${esc(cardText(open.card))}</option>`);
-    el.value=open.card;$('aFrom').value=open.from;$('aTo').value=open.to;$('aStatement').value=open.st;
+    el.value=open.card;$('aFrom').value=open.from;$('aTo').value=open.to;$('aStatement').value=open.st;fillStmtMonths();
     if(location.hash!=='#accounts')go('accounts');
   }
   drawAccounts();
@@ -1651,7 +1692,7 @@ function renderAccounts(){
 function accRows(){
   const card=$('aCard').value,from=$('aFrom').value,to=$('aTo').value;
   // With a statement loaded, purchases matched to it count even if logged a few days either side.
-  const matchedIds=STATEMENT&&STATEMENT.card===card?new Set(matchStatement().matched.map(p=>p.item.id)):new Set();
+  const matchedIds=STATEMENT&&STATEMENT.card===card?new Set(matchStatement().matched.flatMap(p=>splitParts(p.item).map(x=>x.id))):new Set();
   return ALL.filter(i=>{const f=i.fields,d=(f.PurchaseDate||'').slice(0,10);return matchedIds.has(i.id)||(f.Card||'')===card&&(!from||d>=from)&&(!to||d<=to);})
     .sort((a,b)=>String(a.fields.PurchaseDate).localeCompare(String(b.fields.PurchaseDate)));
 }
@@ -1887,7 +1928,9 @@ function useStatement(st,fileName){
   const total=st.totalNewCharges||charges.reduce((t,l)=>t+Number(l.amount),0).toFixed(2);
   STATEMENT={card,date:st.statementDate||dates[dates.length-1],from:dates[0],total,lines:charges,fileName};
   renderAccounts();
-  $('aCard').value=card;$('aFrom').value=STATEMENT.from;$('aTo').value=STATEMENT.date;$('aStatement').value=total;
+  // From the day after the previous closing date, or the first charge if that is earlier.
+  const pf=periodOf(stmtMonthOf(STATEMENT.date)).from;if(STATEMENT.from>pf)STATEMENT.from=pf;
+  $('aCard').value=card;$('aFrom').value=STATEMENT.from;$('aTo').value=STATEMENT.date;$('aStatement').value=total;fillStmtMonths();
   drawAccounts();
   stmtNote(`<strong>Statement read: ${esc(card)}, ${esc(fmtDate(STATEMENT.date))}</strong>${charges.length} charges, total ${money(total)}.${st.skipped?` ${st.skipped} line${st.skipped===1?'':'s'} couldn't be read: check them against the PDF.`:''} The check is below.`,'ok');
 }
@@ -1935,11 +1978,11 @@ const dayDiff=(a,b)=>Math.round((new Date(a+'T00:00:00')-new Date(b+'T00:00:00')
 const addDays=(iso,n)=>{const d=new Date(iso+'T00:00:00');d.setDate(d.getDate()+n);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
 function matchStatement(){
   const card=$('aCard').value,from=$('aFrom').value,to=$('aTo').value;
-  const pool=ALL.filter(i=>{const f=i.fields,d=(f.PurchaseDate||'').slice(0,10);return (!f.Card||f.Card===card)&&d&&(!from||d>=addDays(from,-MATCH_DAYS))&&(!to||d<=addDays(to,MATCH_DAYS));});
+  const pool=ALL.filter(i=>{const f=i.fields,d=(f.PurchaseDate||'').slice(0,10);return isLead(i)&&(!f.Card||f.Card===card)&&d&&(!from||d>=addDays(from,-MATCH_DAYS))&&(!to||d<=addDays(to,MATCH_DAYS));});
   // Every amount-equal pair within the window, closest dates first, each side used once.
   const pairs=[];
   STATEMENT.lines.forEach((l,li)=>pool.forEach(i=>{const f=i.fields;
-    if(Math.abs((Number(f.Amount)||0)-Number(l.amount))<0.005){const dd=Math.abs(dayDiff(l.date,(f.PurchaseDate||'').slice(0,10)));if(dd<=MATCH_DAYS)pairs.push({li,item:i,dd,sameCard:f.Card===card});}}));
+    if(Math.abs(unitAmount(i)-Number(l.amount))<0.005){const dd=Math.abs(dayDiff(l.date,(f.PurchaseDate||'').slice(0,10)));if(dd<=MATCH_DAYS)pairs.push({li,item:i,dd,sameCard:f.Card===card});}}));
   pairs.sort((a,b)=>a.dd-b.dd||(b.sameCard-a.sameCard));
   const usedL=new Set(),usedI=new Set(),matched=[];
   for(const p of pairs){if(usedL.has(p.li)||usedI.has(p.item.id))continue;usedL.add(p.li);usedI.add(p.item.id);matched.push(p);}
@@ -1961,11 +2004,11 @@ function drawMatch(){
   const rows=[
     ...STATEMENT.lines.map((l,li)=>{const p=matched.find(m=>m.li===li);
       if(p){const f=p.item.fields;return{date:l.date,html:`<td class="nowrap">${esc(fmtDate(l.date))}</td><td>${esc(l.description)}</td><td class="num">${money(l.amount)}</td>
-        <td>${esc(f.Title)}, ${esc(venueOf(f))}${p.dd?`<div class="hint">Logged as ${esc(fmtDate(f.PurchaseDate))}</div>`:''}${hasReceipt(f)?`<div><button type="button" class="rlink" onclick="viewReceipt('${esc(p.item.id)}')">View receipt</button></div>`:''}</td>
+        <td>${esc(f.Title)}, ${esc(splitParts(p.item).map(x=>venueOf(x.fields)).join(', '))}${splitOf(p.item)?' (split)':''}${p.dd?`<div class="hint">Logged as ${esc(fmtDate(f.PurchaseDate))}</div>`:''}${hasReceipt(f)?`<div><button type="button" class="rlink" onclick="viewReceipt('${esc(p.item.id)}')">View receipt</button></div>`:''}</td>
         <td class="st ${hasReceipt(f)?'ok':'att'}">${hasReceipt(f)?'Matched':'Matched, receipt missing'}</td>`};}
       return{date:l.date,html:`<td class="nowrap">${esc(fmtDate(l.date))}</td><td>${esc(l.description)}</td><td class="num">${money(l.amount)}</td>
         <td><button type="button" class="secondary small" onclick="logFromStatement(${li})">Log it</button></td><td class="st att">Not logged</td>`};}),
-    ...notOnStatement.map(i=>{const f=i.fields;return{date:(f.PurchaseDate||'').slice(0,10),html:`<td class="nowrap">${esc(fmtDate(f.PurchaseDate))}</td><td class="hint">(not on this statement)</td><td class="num">${money(f.Amount)}</td>
+    ...notOnStatement.map(i=>{const f=i.fields;return{date:(f.PurchaseDate||'').slice(0,10),html:`<td class="nowrap">${esc(fmtDate(f.PurchaseDate))}</td><td class="hint">(not on this statement)</td><td class="num">${money(unitAmount(i))}</td>
       <td>${esc(f.Title)}, ${esc(venueOf(f))}<div class="hint">${esc(f.Cardholder||'')}</div></td><td class="st att">Not on statement</td>`};}),
   ].sort((a,b)=>a.date.localeCompare(b.date));
   const allGood=!notLogged.length&&!notOnStatement.length&&!noReceipt;
@@ -2014,6 +2057,92 @@ function demoStatement(){
     {date:'2026-11-23',description:'FACEBK *CDJRCG6PB4 DUBLIN',amount:'64.99',isCredit:false}]};
 }
 
+// ═══ Split a purchase across businesses or activities ═══
+// One receipt, several parts: each part is its own row in the log (own business, activity, amount,
+// share of the GST) and all share SplitGroup = the first part's id. Statement matching, receipt
+// matching and receipts to add treat the parts as one charge of SplitTotal.
+const splitOf=i=>i?.fields?.SplitGroup||'';
+const splitParts=i=>{const g=splitOf(i);return g?ALL.filter(x=>splitOf(x)===g).sort((a,b)=>(String(a.id)===g?-1:String(b.id)===g?1:String(a.id).localeCompare(String(b.id),undefined,{numeric:true}))):[i];};
+// The part that stands for the whole charge: the original purchase, or the first part left.
+const isLead=i=>!splitOf(i)||splitParts(i)[0]===i;
+const unitAmount=i=>splitOf(i)?(Number(i.fields.SplitTotal)||splitParts(i).reduce((t,x)=>t+(Number(x.fields.Amount)||0),0)):(Number(i.fields.Amount)||0);
+const splitNote=i=>{if(!splitOf(i))return'';const p=splitParts(i);return`Part ${p.indexOf(i)+1} of ${p.length} of a ${money(unitAmount(i))} charge`;};
+let splitItem=null,splitRows=[];
+function openSplit(id){
+  const item=ALL.find(i=>String(i.id)===String(id));if(!item)return;
+  closeEdit();
+  const parts=splitParts(item);splitItem=parts[0];
+  const f=splitItem.fields;
+  splitRows=parts.map(x=>({id:x.id,venue:venueOf(x.fields),amount:Number(x.fields.Amount).toFixed(2),activity:x.fields.ActivityId||'',purpose:x.fields.Purpose||''}));
+  if(splitRows.length===1)splitRows.push({id:null,venue:'',amount:'',activity:'',purpose:f.Purpose||''});
+  const gst=parts.reduce((t,x)=>t+(Number(x.fields.GST)||0),0);
+  $('spSub').textContent=`${f.Title||'No supplier'}, ${money(unitAmount(splitItem))} including GST of ${money(gst)}, ${fmtDate(f.PurchaseDate)}`;
+  $('spMsg').innerHTML='';drawSplit();show('splitDlg');
+}
+function closeSplit(){show('splitDlg',false);splitItem=null;splitRows=[];}
+function drawSplit(){
+  const biz=BUSINESSES.filter(b=>b[0]!=='Other');
+  $('spRows').innerHTML=splitRows.map((r,n)=>`<div class="sprow">
+    <div class="sphead"><strong>Part ${n+1}</strong>${n?`<button type="button" class="rlink del" onclick="splitRemove(${n})">Remove</button>`:''}</div>
+    <div class="row">
+      <div class="field"><label>Business</label><select onchange="splitSet(${n},'venue',this.value)"><option value="">Choose</option>${biz.map(([v,l])=>`<option value="${esc(v)}"${v===r.venue?' selected':''}>${esc(l||v)}</option>`).join('')}${r.venue&&!biz.some(b=>b[0]===r.venue)?`<option selected>${esc(r.venue)}</option>`:''}</select></div>
+      <div class="field"><label>Amount (inc GST)</label><div class="money"><span>$</span><input inputmode="decimal" value="${esc(r.amount)}" oninput="splitSet(${n},'amount',this.value)"></div></div>
+    </div>
+    ${ACTIVITIES?.length?`<div class="field"><label>Marlin OS activity</label><input type="search" class="actq" id="spAct${n}Q" placeholder="${esc(actPlaceholder())}" aria-label="Search activities" oninput="splitActs(${n})"><select id="spAct${n}" onchange="splitSet(${n},'activity',this.value)"></select></div>`:''}
+    <div class="field"><label>Purpose</label><input value="${esc(r.purpose)}" oninput="splitSet(${n},'purpose',this.value)"></div>
+  </div>`).join('');
+  splitRows.forEach((r,n)=>splitActs(n));splitLeft();
+}
+function splitActs(n){const el=$('spAct'+n),r=splitRows[n];if(el&&r)fillActivities(el,r.venue,(splitItem?.fields.PurchaseDate||'').slice(0,10),r.activity);}
+function splitSet(n,k,v){const r=splitRows[n];if(!r)return;r[k]=v;if(k==='venue'&&!r.activity)splitActs(n);if(k==='amount')splitLeft();}
+function splitAdd(){splitRows.push({id:null,venue:'',amount:'',activity:'',purpose:splitItem?.fields.Purpose||''});drawSplit();}
+function splitRemove(n){splitRows.splice(n,1);drawSplit();}
+function splitEven(){
+  const total=unitAmount(splitItem),n=splitRows.length,each=Math.floor(total/n*100)/100;
+  splitRows.forEach((r,i)=>r.amount=(i===n-1?Math.round((total-each*(n-1))*100)/100:each).toFixed(2));drawSplit();
+}
+function splitLeft(){
+  const total=unitAmount(splitItem),used=splitRows.reduce((t,r)=>t+(parseMoney(r.amount)||0),0),left=Math.round((total-used)*100)/100;
+  $('spLeft').innerHTML=Math.abs(left)<0.005?`<span class="pos">The parts add up to ${money(total)}.</span>`:`<span class="att">${left>0?`${money(left)} still to split`:`${money(-left)} more than the charge`} (the charge is ${money(total)}).</span>`;
+  return left;
+}
+async function saveSplit(){
+  if(!splitItem)return;
+  const msg=t=>$('spMsg').innerHTML=`<div class="msg err">${t}</div>`;
+  const total=unitAmount(splitItem),parts=splitParts(splitItem),gstTotal=parts.reduce((t,x)=>t+(Number(x.fields.GST)||0),0);
+  for(const[n,r]of splitRows.entries()){
+    const a=parseMoney(r.amount);
+    if(!r.venue)return msg(`Choose the business for part ${n+1}.`);
+    if(isNaN(a)||a<=0)return msg(`Enter the amount for part ${n+1}.`);
+  }
+  if(Math.abs(splitLeft())>=0.005)return msg('The parts need to add up to the whole charge.');
+  // GST shared in proportion to each part; the last part takes the rounding.
+  let gstUsed=0;
+  const rows=splitRows.map((r,n)=>{const a=parseMoney(r.amount),g=n===splitRows.length-1?Math.round((gstTotal-gstUsed)*100)/100:Math.round(gstTotal*a/total*100)/100;gstUsed+=g;return{...r,amount:a,gst:g};});
+  const group=rows.length>1?String(splitItem.id):'';
+  const lf=splitItem.fields,shared={};
+  ['Title','Cardholder','CardholderPosition','Card','LoggedBy','PurchaseDate','Category','InvoiceNumber','ReceiptLink','ReceiptFileId','ReceiptName','Status','StatementPeriod','Month'].forEach(k=>{if(lf[k]!=null&&lf[k]!=='')shared[k]=lf[k];});
+  const keep=new Set(rows.filter(r=>r.id).map(r=>String(r.id)));
+  $('spSave').disabled=true;$('spSave').textContent='Saving…';
+  try{
+    for(const r of rows){
+      const fields={Venue:r.venue,Amount:r.amount,GST:r.gst,Purpose:String(r.purpose).trim()||lf.Purpose||'',ActivityId:r.activity,Activity:r.activity?activityTitle(r.activity):'',SplitGroup:group,SplitTotal:group?total:0};
+      if(DEMO){if(r.id)Object.assign(ALL.find(i=>String(i.id)===String(r.id)).fields,fields);else demoEntries.unshift({id:'demo'+Date.now()+Math.random().toString(36).slice(2,6),createdDateTime:new Date().toISOString(),fields:{...shared,...fields}});}
+      else if(r.id)await graph(`/sites/${SP_SITE}/lists/${listId}/items/${r.id}/fields`,{method:'PATCH',body:JSON.stringify(fields)});
+      else await graph(`/sites/${SP_SITE}/lists/${listId}/items`,{method:'POST',body:JSON.stringify({fields:{...shared,...fields}})});
+    }
+    // Parts taken out of the split: only the log row goes, the receipt stays with the other parts.
+    for(const x of parts.filter(x=>!keep.has(String(x.id)))){
+      if(DEMO)demoEntries.splice(demoEntries.indexOf(x),1);
+      else await graph(`/sites/${SP_SITE}/lists/${listId}/items/${encodeURIComponent(x.id)}`,{method:'DELETE'});
+    }
+    const title=lf.Title||'Purchase';closeSplit();
+    status(rows.length>1?`<strong>Split into ${rows.length} parts</strong>${esc(title)}, ${money(total)}: ${rows.map(r=>`${esc(r.venue)} ${money(r.amount)}`).join(', ')}. Each part shows on its own line for accounts, with the same receipt.`:`<strong>No longer split</strong>${esc(title)} is one purchase of ${money(total)} again.`,'ok');
+    await loadAll();
+  }catch(e){if(e.message!=='Redirecting to sign in')msg('Could not save the split: '+esc(e.message));}
+  finally{$('spSave').disabled=false;$('spSave').textContent='Save split';}
+}
+
 // ═══ Edit a purchase ═══
 let editItem=null;
 const splitName=n=>{const m=String(n||'').match(/^(.*?)(\.[a-z0-9]{1,5})?$/i);return[m[1],m[2]||''];};
@@ -2035,6 +2164,9 @@ function openEdit(id){
   show('eActField',!!ACTIVITIES?.length);$('eActivityQ').value='';fillActivities($('eActivity'),v,$('eDate').value,f.ActivityId||'');
   const [base,ext]=splitName(f.ReceiptName);$('eFile').value=base;$('eExt').textContent=ext;$('eFile').dataset.orig=f.ReceiptName||'';
   show('eFileField',hasReceipt(f));
+  const sp=!!splitOf(editItem);$('eAmount').disabled=sp;$('eGst').disabled=sp;
+  $('eSplitNote').textContent=sp?`${splitNote(editItem)}. Use Change the split to change the amounts or businesses.`:'Spent on more than one business or activity? Split it.';
+  $('eSplitBtn').textContent=sp?'Change the split':'Split across businesses or activities';
   $('eMsg').innerHTML='';show('editDlg');$('eSupplier').focus();
 }
 function closeEdit(){show('editDlg',false);editItem=null;}
@@ -2076,6 +2208,11 @@ async function saveEdit(){
     }
     if(DEMO)Object.assign(f,fields);
     else await graph(`/sites/${SP_SITE}/lists/${listId}/items/${editItem.id}/fields`,{method:'PATCH',body:JSON.stringify(fields)});
+    // The other parts of a split share the supplier, date, card, month and receipt.
+    const sib={};['Title','PurchaseDate','InvoiceNumber','Category','Card','Cardholder','Month','ReceiptName','ReceiptLink'].forEach(k=>{if(k in fields)sib[k]=fields[k];});
+    for(const x of splitParts(editItem).filter(x=>x!==editItem)){
+      if(DEMO)Object.assign(x.fields,sib);else await graph(`/sites/${SP_SITE}/lists/${listId}/items/${x.id}/fields`,{method:'PATCH',body:JSON.stringify(sib)});
+    }
     closeEdit();
     status(`<strong>Changes saved</strong>${esc(fields.Title)}, ${money(amount)}.`,'ok');
     loadAll();
@@ -2089,12 +2226,13 @@ async function deleteEntry(id){
   const item=ALL.find(i=>String(i.id)===String(id));if(!item)return;
   const f=item.fields;
   const sent=f.Status===SENT?'\n\nThis one has already been sent to accounts. Let Sarah know if you delete it.':'';
-  if(!confirm(`Delete this purchase?\n\n${f.Title||'No supplier'}, ${money(f.Amount)}, ${fmtDate(f.PurchaseDate)}${f.ReceiptFileId||f.ReceiptName?'\nIts receipt file will be deleted too.':''}${sent}\n\nIt goes to the SharePoint recycle bin, so it can be restored for 93 days.`))return;
+  const shared=splitOf(item)&&splitParts(item).length>1;
+  if(!confirm(`Delete this purchase?\n\n${f.Title||'No supplier'}, ${money(f.Amount)}, ${fmtDate(f.PurchaseDate)}${shared?`\nIt is one part of a split ${money(unitAmount(item))} charge. The other parts and the receipt stay. To join the parts back up, use Change the split instead.`:f.ReceiptFileId||f.ReceiptName?'\nIts receipt file will be deleted too.':''}${sent}\n\nIt goes to the SharePoint recycle bin, so it can be restored for 93 days.`))return;
   try{
     if(DEMO){demoEntries.splice(demoEntries.indexOf(item),1);delete DEMO_FILES[id];}
     else{
       await graph(`/sites/${SP_SITE}/lists/${listId}/items/${encodeURIComponent(id)}`,{method:'DELETE'});
-      if(f.ReceiptFileId&&driveId){
+      if(f.ReceiptFileId&&driveId&&!ALL.some(x=>x!==item&&x.fields.ReceiptFileId===f.ReceiptFileId)){
         try{await graph(`/drives/${driveId}/items/${encodeURIComponent(f.ReceiptFileId)}`,{method:'DELETE'});}
         catch(e){console.warn('Receipt file not deleted:',e);}
       }
