@@ -2130,6 +2130,8 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
           <button class="btn btn-s" onclick="ptRefreshIndex()" title="Rescans the whole library — use after tagging a big new batch of photos">↻ Refresh index</button>
           <button class="btn btn-s" id="ptTagLibBtn" onclick="ptTagLibrary()" title="AI-tags every photo in the library that has no tags yet">Tag every untagged photo</button>
         </div>
+        <div id="ptFilters" style="margin-bottom:10px"></div>
+        <div id="ptSelBar" style="display:none;position:sticky;top:0;z-index:5;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:8px 10px;margin-bottom:10px;gap:8px;align-items:center;flex-wrap:wrap"></div>
         <div id="ptBreadcrumb" style="font-size:12px;color:var(--text3);margin-bottom:10px"></div>
         <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
           <button class="btn btn-s" id="ptTagAllBtn" onclick="ptTagAllUntaggedInFolder()" style="display:none">Tag all untagged in this folder</button>
@@ -7177,6 +7179,7 @@ function renderPhotoTagging(){
   if(!DIGITAL_MEDIA_DRIVE_ID){notConfigured.style.display='';wrap.style.display='none';return;}
   // Browse, search and manual edits work without the tagger; only AI tagging needs it.
   notConfigured.style.display=PHOTO_TAGGING_BACKEND_URL?'none':'';wrap.style.display='';
+  ptRenderFilters();ptRenderSelBar();
   if(!ptCurrentItems.length&&ptMode==='browse')ptLoadFolder();
 }
 
@@ -7216,7 +7219,7 @@ async function ptLoadFolder(){
         <div style="font-size:11px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeAttr(f.name)}">${escapeAttr(f.name)}</div>
         <div class="u-meta-sm">${f.folder.childCount||0} items</div>
       </div>`).join('');
-    imagesEl.innerHTML=images.map(ptImageTile).join('');
+    imagesEl.innerHTML=images.map(ptImageTile).join('');ptRenderSelBar();
     const anyUntagged=images.some(it=>!ptTagsOf(it));
     if(tagAllBtn)tagAllBtn.style.display=anyUntagged?'':'none';
   }catch(e){
@@ -7232,7 +7235,9 @@ function ptImageTile(item){
   const tags=ptTagsOf(item);
   const thumb=item.thumb||item.thumbnails?.[0]?.medium?.url||item.thumbnails?.[0]?.small?.url||'';
   const link=item.webUrl||'';
-  return`<div class="card" id="pt-item-${item.id}" style="padding:8px">
+  const picked=ptSelected.has(item.id);
+  return`<div class="card" id="pt-item-${item.id}" style="padding:8px;position:relative${picked?';outline:2px solid var(--accent)':''}">
+    <label style="position:absolute;top:12px;left:12px;z-index:2;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:2px 6px;font-size:10px;display:flex;gap:4px;align-items:center;cursor:pointer"><input type="checkbox" style="margin:0" ${picked?'checked':''} onchange="ptPick('${item.id}',this.checked)">Pick</label>
     <a href="${link}" target="_blank" style="display:block;aspect-ratio:1;background:var(--surface2) url('${thumb.replace(/'/g,"%27")}') center/cover;border-radius:var(--radius-sm);margin-bottom:6px"></a>
     <div class="pt-name" style="font-size:11px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:4px" title="${escapeAttr(item.name)}">${escapeAttr(item.name)}</div>
     ${ptMode==='search'&&item.path?`<div style="font-size:10px;color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:4px" title="${escapeAttr(item.path)}">${escapeAttr(item.path.replace(/^Digital Media library\/?/,'')||'Library root')}</div>`:''}
@@ -7475,6 +7480,89 @@ async function ptRefreshIndex(){
   await ptSearch();
 }
 
+// ── Filter buttons: narrow results by the AI tags (venue, scene, people, setting, mood), one choice
+// per group; tap again to clear. Codes match azure/photo-tagger/src/vocabulary.js.
+const PT_FILTERS=[
+  {key:'venue',label:'Venue',opts:[['wbc','WBC'],['lb','Left Bank'],['rav','Ravenswood'],['hd','Hotel Darwin'],['mb','Mustang Bar'],['bl','Beerland']]},
+  {key:'scene',label:'Scene',opts:[['food','Food'],['drink','Drinks'],['people','People'],['venue-interior','Inside'],['venue-exterior','Outside'],['event','Events'],['entertainment','Entertainment'],['sport','Sport'],['promo-artwork','Artwork']]},
+  {key:'people',label:'People',opts:[['any','With people'],['none','No people']]},
+  {key:'setting',label:'Setting',opts:[['indoor','Indoor'],['outdoor','Outdoor']]},
+  {key:'mood',label:'Mood',opts:[['social','Social'],['casual','Casual'],['celebration','Celebration'],['relaxed','Relaxed'],['lively','Lively'],['family','Family'],['premium','Premium'],['summer','Summer'],['winter','Winter']]},
+  {key:'tagged',label:'Tags',opts:[['no','Not tagged yet']]},
+];
+const PT_PEOPLE=['one','couple','group','crowd'];
+let ptFilterState={};
+const ptTokens=it=>new Set(ptTagsOf(it).toLowerCase().split(',').map(t=>t.trim()).filter(Boolean));
+function ptFilterTest(it,key,val){
+  const t=ptTokens(it);
+  if(key==='tagged')return !t.size;
+  if(key==='people')return val==='any'?PT_PEOPLE.some(p=>t.has(p)):t.size>0&&!PT_PEOPLE.some(p=>t.has(p));
+  return t.has(val);
+}
+function ptPassFilters(it,skip){return Object.entries(ptFilterState).every(([k,v])=>k===skip||!v||ptFilterTest(it,k,v));}
+function ptRenderFilters(pool){
+  const el=document.getElementById('ptFilters');if(!el)return;
+  const base=pool||null,any=Object.values(ptFilterState).some(Boolean);
+  el.innerHTML=PT_FILTERS.map(g=>`<div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-bottom:5px"><span style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--text3);min-width:58px">${g.label}</span>${g.opts.map(([v,l])=>{
+    const on=ptFilterState[g.key]===v,n=base?base.filter(it=>ptPassFilters(it,g.key)&&ptFilterTest(it,g.key,v)).length:null;
+    return`<button type="button" class="btn ${on?'btn-p':'btn-s'}" style="font-size:11px;padding:3px 9px" onclick="ptSetFilter('${g.key}','${v}')" aria-pressed="${on}">${escapeAttr(l)}${n!=null?` <span style="opacity:.7">${n}</span>`:''}</button>`;}).join('')}</div>`).join('')
+    +(any?`<button type="button" class="btn btn-s" style="font-size:11px;padding:3px 9px" onclick="ptFilterState={};ptSearch()">Clear filters</button>`:'');
+}
+function ptSetFilter(key,val){ptFilterState[key]=ptFilterState[key]===val?'':val;ptSearch();}
+
+// ── Pick and share: tick photos (in any folder or search), then copy their links or download them as one zip.
+const ptSelected=new Map();
+function ptFindItem(id){return ptCurrentItems.find(it=>it.id===id)||ptFullIndex?.find(it=>it.id===id);}
+function ptPick(id,on){
+  const it=ptFindItem(id);
+  if(on&&it)ptSelected.set(id,{id,name:it.name,webUrl:it.webUrl||''});else ptSelected.delete(id);
+  const tile=document.getElementById('pt-item-'+id);if(tile)tile.style.outline=on?'2px solid var(--accent)':'';
+  ptRenderSelBar();
+}
+function ptPickAll(){ptCurrentItems.filter(it=>!it.folder&&ptIsImage(it.name)).forEach(it=>ptSelected.set(it.id,{id:it.id,name:it.name,webUrl:it.webUrl||''}));document.getElementById('ptImages').innerHTML=ptCurrentItems.filter(it=>!it.folder&&ptIsImage(it.name)).map(ptImageTile).join('');ptRenderSelBar();}
+function ptClearPicks(){ptSelected.clear();document.querySelectorAll('#ptImages input[type=checkbox]').forEach(c=>{c.checked=false;c.closest('.card').style.outline='';});ptRenderSelBar();}
+function ptRenderSelBar(){
+  const bar=document.getElementById('ptSelBar');if(!bar)return;
+  const n=ptSelected.size,shown=ptCurrentItems.filter(it=>!it.folder&&ptIsImage(it.name)).length;
+  bar.style.display=n||shown?'flex':'none';
+  bar.innerHTML=n?`<strong style="font-size:12px">${n} photo${n===1?'':'s'} picked</strong>
+    <button type="button" class="btn btn-p" style="font-size:11px;padding:4px 10px" onclick="ptCopyLinks()">Copy links</button>
+    <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" id="ptZipBtn" onclick="ptDownloadPicks()">Download as zip</button>
+    <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptClearPicks()">Clear</button>
+    <span id="ptSelMsg" style="font-size:11px;color:var(--text3)"></span>`
+    :`<span style="font-size:12px;color:var(--text3)">Tick Pick on photos to copy their links or download them together.</span>${shown?`<button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptPickAll()">Pick all ${shown} shown</button>`:''}`;
+}
+async function ptCopyLinks(){
+  const text=[...ptSelected.values()].map(p=>`${p.name}\n${p.webUrl}`).join('\n\n');
+  const msg=document.getElementById('ptSelMsg');
+  try{await navigator.clipboard.writeText(text);msg.textContent=`${ptSelected.size} link${ptSelected.size===1?'':'s'} copied. They open for people with access to the Digital Media library; use Download as zip for anyone else.`;}
+  catch(e){msg.textContent='Your browser blocked copying.';}
+}
+async function ptDownloadPicks(){
+  const picks=[...ptSelected.values()],msg=document.getElementById('ptSelMsg'),btn=document.getElementById('ptZipBtn');
+  if(picks.length>80){msg.textContent='Up to 80 photos in one zip: pick fewer, or download in batches.';return;}
+  btn.disabled=true;
+  try{
+    if(typeof JSZip==='undefined')await new Promise((ok,bad)=>{const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';sc.onload=ok;sc.onerror=()=>bad(new Error('Could not load the zip tool'));document.head.appendChild(sc);});
+    const token=await getToken(),zip=new JSZip(),used=new Set();let done=0;const failed=[];
+    for(const p of picks){
+      msg.textContent=`Downloading ${done+1} of ${picks.length}…`;
+      try{
+        const meta=await (await fetch(`${PT_DRIVE_BASE()}/items/${p.id}?$select=name,@microsoft.graph.downloadUrl`,{headers:{Authorization:'Bearer '+token}})).json();
+        const url=meta['@microsoft.graph.downloadUrl'];if(!url)throw new Error('no download link');
+        const blob=await (await fetch(url)).blob();
+        let name=meta.name||p.name,k=1;while(used.has(name.toLowerCase())){name=(meta.name||p.name).replace(/(\.[^.]+)?$/,m=>` (${++k})${m}`);}used.add(name.toLowerCase());
+        zip.file(name,blob);done++;
+      }catch(e){console.warn('Photo download:',p.name,e);failed.push(p.name);}
+    }
+    msg.textContent='Making the zip…';
+    const out=await zip.generateAsync({type:'blob'}),a=document.createElement('a');
+    a.href=URL.createObjectURL(out);a.download=`Marlin photos ${new Date().toLocaleDateString('en-AU').replace(/\//g,'-')}.zip`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},2000);
+    msg.textContent=`${done} photo${done===1?'':'s'} downloaded.${failed.length?` Not downloaded: ${failed.join(', ')}.`:''}`;
+  }catch(e){msg.textContent='Download failed: '+e.message;}
+  finally{btn.disabled=false;}
+}
+
 // Every word of the search must appear somewhere in the photo's tags, file name or folder
 // ("beer darwin sunset"); a word also matches its singular or plural. Best matches first: words
 // found in the AI tags count more than words only in the file or folder name.
@@ -7526,10 +7614,12 @@ async function ptSearch(){
       return;
     }
   }
-  const matches=ptMatch(ptFullIndex,q);
+  const words=ptMatch(ptFullIndex,q),matches=words.filter(it=>ptPassFilters(it));
+  ptRenderFilters(words);
   if(statusEl){statusEl.textContent=`${matches.length} image${matches.length!==1?'s':''} match${matches.length===1?'es':''}.`;statusEl.className='form-msg ok';}
-  imagesEl.innerHTML=matches.length?matches.map(ptImageTile).join(''):'<div style="padding:20px;text-align:center;color:var(--text3)">No matches.</div>';
   ptCurrentItems=matches;
+  imagesEl.innerHTML=matches.length?matches.map(ptImageTile).join(''):'<div style="padding:20px;text-align:center;color:var(--text3)">No matches.</div>';
+  ptRenderSelBar();
 }
 
 // ═══════════════════════════════════════
