@@ -313,7 +313,7 @@
     <p class="hint">Choose or drop up to 30 receipts and invoices. Frank reads each one; check the details, then save them all. A receipt that matches a purchase already in the log without a receipt is attached to it.</p>
     <div class="row">
       <div class="field"><label for="bCard">Card used</label><select id="bCard"></select></div>
-      <div class="field"><label for="bVenue">Business</label><select id="bVenue"></select><div class="hint">For every receipt. You can change each one below.</div></div>
+      <div class="field"><label for="bVenue">Business</label><select id="bVenue"></select><div class="hint">For receipts that don't name one. Frank uses the business named on each receipt.</div></div>
     </div>
     <div class="drop" id="bDrop" tabindex="0">
       <p>Drop the receipts here, or</p>
@@ -840,7 +840,7 @@ async function saveLink(){
 // ═══ Form ═══
 function fillChoices(){
   $('venue').innerHTML='<option value="">Choose a business</option>'+BUSINESSES.map(([v,l])=>`<option value="${esc(v)}">${esc(l||v)}</option>`).join('');
-  $('venue').addEventListener('change',()=>{show('venueOther',$('venue').value==='Other');fillActivities($('activity'),$('venue').value,$('date').value);});
+  $('venue').addEventListener('change',()=>{$('venue').dataset.touched='1';$('venue').classList.remove('auto');show('venueOther',$('venue').value==='Other');fillActivities($('activity'),$('venue').value,$('date').value);});
   $('date').addEventListener('change',()=>{fillActivities($('activity'),$('venue').value,$('date').value);fillMonths($('month'),$('date').value,$('month').dataset.touched?$('month').value:'');});
   $('month').addEventListener('change',()=>{$('month').dataset.touched='1';});
   $('eDate').addEventListener('change',()=>fillMonths($('eMonth'),$('eDate').value,$('eMonth').value));
@@ -867,7 +867,7 @@ function fillCards(){
 }
 function autoGst(){const a=parseMoney($('amount').value);$('gst').value=isNaN(a)||!$('amount').value?'':(Math.round(a/11*100)/100).toFixed(2);}
 function newEntry(){
-  delete $('date').dataset.touched;
+  delete $('date').dataset.touched;delete $('venue').dataset.touched;
   $('form').reset();
   clearFile();
   gstTouched=false;$('gst').disabled=false;
@@ -953,15 +953,15 @@ function clearFile(){file=null;readSeq++;show('dropEmpty');show('dropFull',false
 // Sends the photo or PDF to the receipt reader and fills in any field the person hasn't typed in yet.
 // Filled fields are tinted green until edited. Nothing is saved until the person presses Save.
 let readSeq=0;
-const AUTO_FIELDS=['date','supplier','amount','gst','invoice','purpose','category'];
+const AUTO_FIELDS=['date','supplier','amount','gst','invoice','purpose','category','venue'];
 function clearAuto(){AUTO_FIELDS.forEach(id=>$(id).classList.remove('auto'));}
 function readNote(text){$('readNote').textContent=text;show('readNote',!!text);}
 const fileToBase64=f=>new Promise((ok,bad)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]||'');r.onerror=()=>bad(r.error);r.readAsDataURL(f);});
 // Sends one receipt to the reader and returns what it found.
 const DEMO_READS=[
-  {isReceipt:true,date:'2026-11-18',supplier:'Meta Platforms',total:'94.60',gst:'8.60',gstShown:true,invoiceNumber:'FBADS-248-106813524',description:'Facebook and Instagram ads',category:'Marketing & Advertising'},
-  {isReceipt:true,date:'2026-11-13',supplier:'Bunnings Warehouse',total:'223.32',gst:'20.30',gstShown:true,invoiceNumber:'',description:'Hardware for the venue',category:'Repairs & Maintenance'},
-  {isReceipt:true,date:'2026-12-05',supplier:'Live Music Co',total:'800.00',gst:'72.73',gstShown:true,invoiceNumber:'INV-2231',description:'DJ for Friday night',category:'Entertainment'},
+  {isReceipt:true,date:'2026-11-18',supplier:'Meta Platforms',total:'94.60',gst:'8.60',gstShown:true,invoiceNumber:'FBADS-248-106813524',description:'Facebook and Instagram ads',category:'Marketing & Advertising',business:'Hotel Darwin'},
+  {isReceipt:true,date:'2026-11-13',supplier:'Bunnings Warehouse',total:'223.32',gst:'20.30',gstShown:true,invoiceNumber:'',description:'Hardware for the venue',category:'Repairs & Maintenance',business:'Ravenswood Hotel'},
+  {isReceipt:true,date:'2026-12-05',supplier:'Live Music Co',total:'800.00',gst:'72.73',gstShown:true,invoiceNumber:'INV-2231',description:'DJ for Friday night',category:'Entertainment',business:'Mustang Bar'},
   {isReceipt:false},
 ];
 let demoReadN=0;
@@ -990,6 +990,8 @@ async function readReceipt(f){
     const filled=[];
     const put=(id,val)=>{const el=$(id);if(!val||el.value.trim()&&!(id==='date'&&el.value===todayISO()&&!el.dataset.touched))return;el.value=val;el.classList.add('auto');filled.push(id);};
     put('date',r.date);put('supplier',r.supplier);put('amount',r.total);put('invoice',r.invoiceNumber);put('purpose',r.description);
+    // The business named on the receipt beats the one remembered from last time, but not one chosen by hand.
+    if(r.business&&VENUES.includes(r.business)&&!$('venue').dataset.touched&&$('venue').value!==r.business){$('venue').value=r.business;show('venueOther',false);$('venue').classList.add('auto');filled.push('venue');fillActivities($('activity'),r.business,$('date').value);}
     if(r.category&&!$('category').value&&CATEGORIES.includes(r.category)){$('category').value=r.category;$('category').classList.add('auto');filled.push('category');}
     if(r.gstShown&&!gstTouched&&!$('noGst').checked){
       if(Number(r.gst)===0){$('noGst').checked=true;$('gst').value='0.00';$('gst').disabled=true;}
@@ -1024,8 +1026,8 @@ let BULK=[],bulkN=0,bulkReading=0;const bulkQueue=[];
 function openBulk(){
   const cards=knownCards(),mine=$('card').value&&$('card').value!=='__new'?$('card').value:(CARDS.find(c=>c.email&&c.email===me())?.label||'');
   $('bCard').innerHTML='<option value="">Choose a card</option>'+cards.map(c=>`<option value="${esc(c)}">${esc(cardText(c))}</option>`).join('');$('bCard').value=mine;
-  $('bVenue').innerHTML='<option value="">Choose for each receipt</option>'+BUSINESSES.filter(b=>b[0]!=='Other').map(([v,l])=>`<option value="${esc(v)}">${esc(l||v)}</option>`).join('');
-  $('bVenue').value=$('venue').value&&$('venue').value!=='Other'?$('venue').value:'';
+  $('bVenue').innerHTML='<option value="">From each receipt</option>'+BUSINESSES.filter(b=>b[0]!=='Other').map(([v,l])=>`<option value="${esc(v)}">${esc(l||v)}</option>`).join('');
+  $('bVenue').value='';
   $('bVenue').onchange=()=>{BULK.forEach(r=>{if(!r.touchedVenue){r.f.venue=$('bVenue').value;const el=document.querySelector(`#br-${r.id} [data-k="venue"]`);if(el)el.value=r.f.venue;}});};
   show('form',false);show('saved',false);show('bulk');window.scrollTo({top:0});
 }
@@ -1060,6 +1062,7 @@ function pumpBulk(){
           const put=(k,v)=>{if(v&&!String(r.f[k]).trim())r.f[k]=v;};
           put('date',x.date);put('supplier',x.supplier);put('amount',x.total);put('invoice',x.invoiceNumber);put('purpose',x.description);
           if(x.category&&CATEGORIES.includes(x.category))put('category',x.category);
+          if(x.business&&VENUES.includes(x.business)&&!r.touchedVenue)r.f.venue=x.business;
           if(!r.f.gst&&r.f.amount)r.f.gst=x.gstShown?String(x.gst):(Math.round(parseMoney(r.f.amount)/11*100)/100).toFixed(2);
           r.note='Read. Check the details.';
         }
