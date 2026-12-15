@@ -22,7 +22,7 @@ Columns: Supplier (Title), Cardholder, Logged by, Venue, Purchase date, Total pa
 ## Build steps
 
 1. Log a purchase from phone or computer, receipt upload — **done**
-2. Shared log view with totals by venue and category
+2. Shared log view with totals by venue and category — **done** (Shared log tab, `frank.html#log`)
 3. Auto-read receipts
 4. Statement upload and reconciliation
 5. Export for Sarah
