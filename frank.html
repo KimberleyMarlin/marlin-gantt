@@ -13,7 +13,7 @@
   - Sign-in: the same Microsoft 365 app registration as Marlin OS (index.html). This page's own
     address must be added as a redirect URI on that registration (see docs/FRANK_FINANCE.md).
   - The log: SharePoint list "Frank Finance Log" on the Marlin site (found by name, created on first use).
-  - Receipts: the site's Documents library, folder "Frank Finance/Receipts/<yyyy-mm>". That library
+  - Receipts: Marketing Documents library, folder "00. OS/Finance/Receipts/<yyyy-mm>". That library
     opens in the OneDrive app, so receipts can be browsed from a phone.
   - ?demo=1 runs the page with no sign-in and saves nothing, for previews.
 -->
@@ -91,7 +91,7 @@
 
   <!-- First-time setup -->
   <section id="setup" class="hidden">
-    <div class="msg info"><strong>Frank needs a one-time setup</strong>The shared log doesn't exist yet. This creates a SharePoint list called "Frank Finance Log" on the Marlin site. Receipts are saved in the site's Documents library, in a folder called "Frank Finance".</div>
+    <div class="msg info"><strong>Frank needs a one-time setup</strong>The shared log doesn't exist yet. This creates a SharePoint list called "Frank Finance Log" on the Marlin site. Receipts are saved in Marketing Documents, in 00. OS > Finance > Receipts.</div>
     <button class="primary" id="setupBtn" onclick="setUpLog()">Create the shared log</button>
   </section>
 
@@ -192,11 +192,14 @@ const CFG={clientId:'b7e650cb-f871-4884-b5ba-3f55c1d8d20b',authority:'https://lo
 const SP_SITE='marlingroupaus.sharepoint.com,9932d19c-c701-44f9-9aa6-f6e64e2be3e8';
 const SCOPES=['User.Read','Sites.ReadWrite.All'];
 const LOG_LIST_NAME='Frank Finance Log';
-const RECEIPTS_FOLDER='Frank Finance/Receipts';
+// Receipts go in Marketing Documents > 00. OS > Finance > Receipts > <yyyy-mm>.
+const RECEIPTS_LIBRARY='Marketing Documents';
+const FINANCE_FOLDER='00. OS/Finance';
+const RECEIPTS_FOLDER=FINANCE_FOLDER+'/Receipts';
 const GRAPH='https://graph.microsoft.com/v1.0';
 
 // Venues and categories are stored as plain text, so this list can change without touching SharePoint.
-const VENUES=['The Left Bank','Whitfords Brewing Co','The Ravenswood','Hotel Darwin','HME','Mustang Bar'];
+const VENUES=['The Left Bank','Whitfords Brewing Co','The Ravenswood','Hotel Darwin','Hospitality Management Enterprises','Mustang Bar'];
 // The first three feed the marketing hub (a later step). The rest are a starting list to confirm.
 const MARKETING_CATEGORIES=['Marketing & Advertising','Entertainment','Subscriptions & Software'];
 const CATEGORIES=[...MARKETING_CATEGORIES,'Food & Beverage','Repairs & Maintenance','Cleaning & Supplies','Equipment','Travel & Accommodation','Staff & Training','Office & Admin','Other'];
@@ -275,8 +278,7 @@ async function findLog(){
   try{
     const lists=await graph(`/sites/${SP_SITE}/lists?$select=id,displayName&$top=200`);
     const found=lists.value.find(l=>l.displayName===LOG_LIST_NAME);
-    const drive=await graph(`/sites/${SP_SITE}/drive?$select=id`);
-    driveId=drive.id;
+    driveId=await findReceiptsDrive();
     status('');
     if(!found){show('setup');return;}
     listId=found.id;
@@ -287,6 +289,15 @@ async function findLog(){
       ?'<strong>No access to the Marlin SharePoint site</strong>Ask Kimberley to give your account edit access to the site, then reload this page.'
       :'Could not open the shared log: '+esc(e.message),'err');
   }
+}
+// The "Marketing Documents" library on the Marlin site, falling back to the site's default library.
+async function findReceiptsDrive(){
+  const drives=await graph(`/sites/${SP_SITE}/drives?$select=id,name`);
+  const want=RECEIPTS_LIBRARY.toLowerCase();
+  const d=drives.value.find(x=>(x.name||'').toLowerCase()===want)||(await graph(`/sites/${SP_SITE}/drive?$select=id`));
+  try{await graph(`/drives/${d.id}/root:/${FINANCE_FOLDER.split('/').map(encodeURIComponent).join('/')}?$select=id`);}
+  catch(e){if(e.status===404)console.warn(`Folder ${FINANCE_FOLDER} not found in ${RECEIPTS_LIBRARY}; it will be created on first upload.`);else throw e;}
+  return d.id;
 }
 async function setUpLog(){
   $('setupBtn').disabled=true;$('setupBtn').textContent='Creating…';
@@ -421,7 +432,7 @@ async function save(){
     if(DEMO)demoEntries.unshift({fields:{...fields},createdDateTime:new Date().toISOString()});
     else await graph(`/sites/${SP_SITE}/lists/${listId}/items`,{method:'POST',body:JSON.stringify({fields})});
     localStorage.setItem('frank.venue',v.venue);
-    $('savedText').textContent=`${v.supplier}, ${money(v.amount)} for ${v.venue} on ${fmtDate(v.date)}. The receipt is in the shared Frank Finance folder.`;
+    $('savedText').textContent=`${v.supplier}, ${money(v.amount)} for ${v.venue} on ${fmtDate(v.date)}. The receipt is in 00. OS > Finance > Receipts.`;
     show('form',false);show('saved');
     window.scrollTo({top:0,behavior:'smooth'});
     loadRecent();
@@ -431,7 +442,7 @@ async function save(){
     formMsg(`<strong>Not saved</strong>${esc(e.message)}<br>Check your connection and try again. Nothing you typed has been lost.`);
   }
 }
-// Receipts go to Documents/Frank Finance/Receipts/<yyyy-mm>/<date> <venue> <supplier> <amount>.<ext>.
+// Receipts go to Marketing Documents/00. OS/Finance/Receipts/<yyyy-mm>/<date> <venue> <supplier> <amount>.<ext>.
 // Graph creates any missing folders on upload. Files over 4 MB use an upload session.
 async function uploadReceipt(v){
   const ext=(file.name.match(/\.([a-z0-9]+)$/i)?.[1]||(isPdf(file)?'pdf':'jpg')).toLowerCase();

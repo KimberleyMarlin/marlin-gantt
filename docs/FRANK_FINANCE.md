@@ -7,7 +7,7 @@ Shared company credit card log for Marlin Hospitality. Page: `frank.html` (separ
 | What | Where |
 | --- | --- |
 | The log (one row per purchase) | SharePoint list **Frank Finance Log** on the Marlin site. Found by name; created from the page on first use. |
-| Receipts and invoices | The Marlin site's **Documents** library, folder `Frank Finance/Receipts/<yyyy-mm>/`. File name: `<date> <venue> <supplier> <amount>`. This library opens in the OneDrive app. |
+| Receipts and invoices | **Marketing Documents** library, folder `00. OS/Finance/Receipts/<yyyy-mm>/`. File name: `<date> <venue> <supplier> <amount>`. This library opens in the OneDrive app. |
 
 Columns: Supplier (Title), Cardholder, Logged by, Venue, Purchase date, Total paid, GST, Category, Purpose, Receipt (link), Receipt file ID, Receipt file name, Status, Statement period. Venue and Category are plain text so the choices can change in `frank.html` without changing SharePoint.
 
@@ -31,4 +31,6 @@ Columns: Supplier (Title), Cardholder, Logged by, Venue, Purchase date, Total pa
 
 ## Still to confirm
 
-Full name of HME · category list · Sarah's export columns · statement frequency, bank, number of cards · who can edit after submitting · whether finance data should sit on the Marlin marketing site or a separate finance site.
+category list · Sarah's export columns · statement frequency, bank, number of cards · who can edit after submitting · whether finance data should sit on the Marlin marketing site or a separate finance site.
+
+Venues: The Left Bank, Whitfords Brewing Co, The Ravenswood, Hotel Darwin, Hospitality Management Enterprises (HME), Mustang Bar.
