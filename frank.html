@@ -136,6 +136,8 @@
   .vfoot a{color:var(--navy-500);font-weight:600}
   .rlink{background:none;border:none;padding:0;color:var(--navy-500);font:600 14px/1.3 var(--font-sans);text-transform:none;letter-spacing:0;text-decoration:underline;cursor:pointer}
   #thumb{cursor:zoom-in}
+  .cardform{border:1px solid var(--line);border-radius:var(--radius-sm);padding:var(--space-4);margin-top:var(--space-4)}
+  .cardform h3{font:700 17px/1.25 var(--font-sans);color:var(--ink-brand);margin:0 0 var(--space-3)}
   .rlink.del{color:var(--attention);margin-left:var(--space-2)}
   .demo{background:var(--gold-100);color:var(--ink-brand);font:800 12px/1.2 var(--font-sans);letter-spacing:.04em;text-transform:uppercase;text-align:center;padding:6px}
 </style>
@@ -219,7 +221,8 @@
         <select id="cardType" aria-label="Card type"><option>Amex</option><option>Visa</option><option>Mastercard</option></select>
         <input id="cardLast4" inputmode="numeric" maxlength="4" placeholder="Last 4 digits" aria-label="Last 4 digits">
       </div>
-      <div class="hint">Only the last 4 digits are stored.</div>
+      <div class="hint" id="cardNote"></div>
+      <div class="hint">Only the last 4 digits are stored. The cardholder comes from the card list on the For accounts tab.</div>
     </div>
 
     <div class="field">
@@ -254,6 +257,12 @@
     <div class="field">
       <label for="category">Category <span class="req">*</span></label>
       <select id="category"></select>
+    </div>
+
+    <div class="field hidden" id="activityField">
+      <label for="activity">Marlin OS activity</label>
+      <select id="activity"></select>
+      <div class="hint">Optional. Links this spend to an activity in the OS, so it counts against that activity's budget.</div>
     </div>
 
     <div class="field">
@@ -305,6 +314,7 @@
     <div class="splits">
       <div class="split"><h3>By business</h3><div id="byVenue"></div></div>
       <div class="split"><h3>By category</h3><div id="byCategory"></div><p class="hint">Green bars are the marketing categories that will feed the marketing hub.</p></div>
+      <div class="split hidden" id="actSplit"><h3>By OS activity</h3><div id="byActivity"></div><p class="hint">Marketing spend by Marlin OS activity, against each activity's budget.</p></div>
     </div>
     <h3 style="font:700 17px/1.25 var(--font-sans);color:var(--ink-brand)">Purchases</h3>
     <div class="scroll"><table class="sheet" id="sheet"></table></div>
@@ -342,8 +352,37 @@
     </div>
     <div id="accMsg"></div>
     <p class="hint">Copy rows gives just the purchase lines, in the form's column order: paste them into the first purchase row of the reconciliation form. Download Excel form gives the whole form, filled in.</p>
+
+    <h2>Cards</h2>
+    <p class="hint" style="margin-top:0">Each company card and who holds it. Frank picks your own card when you log a purchase, and puts the cardholder's name and position on that card's accounts form.</p>
+    <div class="scroll"><table class="sheet" id="cardsTable"></table></div>
+    <form id="cardForm" class="cardform" novalidate onsubmit="event.preventDefault();submitCard()">
+      <h3 id="cardFormTitle">Add a card</h3>
+      <div class="row">
+        <div class="field"><label for="cfType">Card type</label><select id="cfType"><option>Amex</option><option>Visa</option><option>Mastercard</option></select></div>
+        <div class="field"><label for="cfLast4">Last 4 digits</label><input id="cfLast4" inputmode="numeric" maxlength="4" placeholder="e.g. 1005"></div>
+      </div>
+      <div class="row">
+        <div class="field"><label for="cfHolder">Cardholder</label><input id="cfHolder" autocomplete="off"></div>
+        <div class="field"><label for="cfEmail">Their work email</label><input id="cfEmail" type="email" autocomplete="off" placeholder="name@marlingroup.com.au"></div>
+      </div>
+      <div class="field"><label for="cfPosition">Position</label><input id="cfPosition" placeholder="e.g. Marketing Manager"></div>
+      <div id="cardMsg"></div>
+      <div class="actions"><button type="submit" class="primary" id="cardSave">Save card</button><button type="button" class="secondary hidden" id="cardCancel" onclick="resetCardForm()">Cancel</button></div>
+    </form>
   </div>
 </main>
+
+<div id="linkDlg" class="viewer hidden" role="dialog" aria-modal="true" aria-labelledby="linkTitle">
+  <div class="vpanel" style="width:min(560px,100%)">
+    <div class="vbar"><div><div class="t" id="linkTitle">Link to a Marlin OS activity</div><div class="hint" id="linkWhat"></div></div></div>
+    <div style="padding:var(--space-4)">
+      <label for="linkSel">Activity</label><select id="linkSel"></select>
+      <div id="linkMsg" style="margin-top:var(--space-3)"></div>
+      <div class="actions"><button type="button" class="primary" id="linkSave" onclick="saveLink()">Save</button><button type="button" class="secondary" onclick="closeLink()">Cancel</button></div>
+    </div>
+  </div>
+</div>
 
 <div id="viewer" class="viewer hidden" role="dialog" aria-modal="true" aria-labelledby="vTitle">
   <div class="vpanel">
@@ -361,6 +400,19 @@ const CFG={clientId:'b7e650cb-f871-4884-b5ba-3f55c1d8d20b',authority:'https://lo
 const SP_SITE='marlingroupaus.sharepoint.com,9932d19c-c701-44f9-9aa6-f6e64e2be3e8';
 const SCOPES=['User.Read','Sites.ReadWrite.All'];
 const LOG_LIST_NAME='Frank Finance Log';
+// Who holds each company card. Created when the first card is saved.
+const CARDS_LIST_NAME='Frank Cards';
+const CARD_COLUMNS=[
+  {name:'Last4',displayName:'Last 4 digits',text:{}},
+  {name:'Holder',displayName:'Cardholder',text:{}},
+  {name:'HolderEmail',displayName:'Cardholder email',text:{}},
+  {name:'Position',text:{}},
+];
+// Marlin OS activities (LIST_IDS.campaigns in index.html), for linking spend to an activity.
+const OS_ACTIVITIES_LIST='269191b2-47c7-4c0c-94bb-52c25ecb467f';
+// Which OS venue names belong to each business, matched as lower-case text. Businesses not listed
+// (Marlin Group, Hospitality Mgt, Other) see every activity.
+const BUSINESS_VENUE_KEYS={'Leftbank Bar and Cafe':['left bank','leftbank'],'Ravenswood Hotel':['ravenswood'],'WBC':['whitfords','wbc'],'Hotel Darwin':['darwin'],'Mustang Bar':['mustang'],'Beerland Brewing':['beerland'],'Beerland Venues':['beerland'],'Universal Bar':['universal'],'Gunapin Ridge':['gunapin'],'Bombax':['bombax'],'NBC':['nbc']};
 // Receipts go in Marketing Documents > 00. OS > Finance > Receipts > <yyyy-mm>.
 const RECEIPTS_LIBRARY='Marketing Documents';
 const FINANCE_FOLDER='00. OS/Finance';
@@ -407,11 +459,23 @@ const LOG_COLUMNS=[
   {name:'Card',displayName:'Card used',text:{}},
   {name:'CardholderPosition',displayName:'Cardholder position',text:{}},
   {name:'InvoiceNumber',displayName:'Invoice number',text:{}},
+  {name:'ActivityId',displayName:'OS activity ID',text:{}},
+  {name:'Activity',displayName:'OS activity',text:{}},
 ];
 
 const DEMO=new URLSearchParams(location.search).has('demo');
-const DEMO_FILES={};let STATEMENT=null,PROFILE={},msalApp=null,account=null,listId=null,listWebUrl='',ALL=[],laterItem=null,loadedAt=null,driveId=null,file=null,gstTouched=false,demoEntries=[];
+const DEMO_FILES={};let CARDS=[],cardsListId=null,ACTIVITIES=null,linkItem=null,editingCard=null,STATEMENT=null,PROFILE={},msalApp=null,account=null,listId=null,listWebUrl='',ALL=[],laterItem=null,loadedAt=null,driveId=null,file=null,gstTouched=false,demoEntries=[];
 
+function demoCards(){
+  return[{id:'dc1',label:'Amex ending 1006',last4:'1006',holder:'Preview User',email:'preview@marlingroup.com.au',position:'Marketing Manager'},
+    {id:'dc2',label:'Amex ending 2041',last4:'2041',holder:'Sam Taylor',email:'sam@marlingroup.com.au',position:'Venue Manager'}];
+}
+function demoActivities(){
+  return[{id:'101',title:'NYE at The Left Bank',start:'2026-12-31',end:'2027-01-01',venue:'The Left Bank',budget:1500},
+    {id:'102',title:'Summer Sessions',start:'2026-12-01',end:'2027-01-31',venue:'Hotel Darwin',budget:800},
+    {id:'103',title:'Melbourne Cup lunch',start:'2026-11-03',end:'2026-11-03',venue:'The Ravenswood',budget:600},
+    {id:'104',title:'Christmas gift cards',start:'2026-12-01',end:'2026-12-24',venue:'All Venues',budget:2000}];
+}
 function demoSeed(){
   const rows=[
     ['2026-12-12','Preview User','Marketing Manager','Amex ending 1006','Leftbank Bar and Cafe','Meta Platforms','Marketing & Advertising','Facebook ads for NYE','FBADS-100-1',440,40,1,''],
@@ -422,7 +486,7 @@ function demoSeed(){
     ['2026-11-13','Preview User','Marketing Manager','Amex ending 1006','Ravenswood Hotel','Meta Platforms','Marketing & Advertising','Facebook/Instagram ads, Ravenswood','FBADS-741-3',85,0,1,'Amex ending 1006 statement 29 Nov 2026'],
     ['2026-11-20','Alex Nguyen','Venue Manager','Amex ending 3310','Hospitality Mgt','Qantas','Travel & Accommodation','Flights for supplier visit','',389,35.36,1,''],
   ];
-  return rows.map(([d,h,pos,card,v,s,c,p,inv,a,g,r,sent],n)=>({id:'demo'+n,createdDateTime:`${d}T0${n}:00:00Z`,fields:{PurchaseDate:d,Cardholder:h,CardholderPosition:pos,Card:card,LoggedBy:h==='Preview User'?'preview@marlingroup.com.au':'',Venue:v,Title:s,Category:c,Purpose:p,InvoiceNumber:inv,Amount:a,GST:g,ReceiptLink:r?'#':'',ReceiptName:r?'receipt.jpg':'',Status:sent?SENT:'Logged',StatementPeriod:sent}}));
+  return rows.map(([d,h,pos,card,v,s,c,p,inv,a,g,r,sent],n)=>({id:'demo'+n,createdDateTime:`${d}T0${n}:00:00Z`,fields:{PurchaseDate:d,Cardholder:h,CardholderPosition:pos,Card:card,LoggedBy:h==='Preview User'?'preview@marlingroup.com.au':'',Venue:v,Title:s,Category:c,Purpose:p,InvoiceNumber:inv,Amount:a,GST:g,ReceiptLink:r?'#':'',ReceiptName:r?'receipt.jpg':'',Status:sent?SENT:'Logged',StatementPeriod:sent,...(n===0?{ActivityId:'101',Activity:'NYE at The Left Bank'}:n===2?{ActivityId:'102',Activity:'Summer Sessions'}:{})}}));
 }
 
 // ═══ Helpers ═══
@@ -480,6 +544,7 @@ async function findLog(){
   try{
     const lists=await graph(`/sites/${SP_SITE}/lists?$select=id,displayName,webUrl&$top=200`);
     const found=lists.value.find(l=>l.displayName===LOG_LIST_NAME);
+    cardsListId=lists.value.find(l=>l.displayName===CARDS_LIST_NAME)?.id||null;
     if(found)listWebUrl=found.webUrl;
     driveId=await findReceiptsDrive();
     status('');
@@ -535,18 +600,162 @@ async function setUpLog(){
   }
 }
 async function ready(){
-  await loadProfile();
+  await Promise.all([loadProfile(),loadCards()]);
+  loadActivities();
   show('tabs');
   newEntry();
   route();
   loadAll();
 }
 
+// ═══ Cards: who holds each one ═══
+async function loadCards(){
+  if(DEMO){if(!CARDS.length)CARDS=demoCards();return;}
+  if(!cardsListId){CARDS=[];return;}
+  try{
+    const r=await graph(`/sites/${SP_SITE}/lists/${cardsListId}/items?$expand=fields&$top=999`);
+    CARDS=r.value.map(i=>{const f=i.fields;return{id:i.id,label:f.Title||'',last4:f.Last4||'',holder:f.Holder||'',email:(f.HolderEmail||'').toLowerCase(),position:f.Position||''};})
+      .filter(c=>c.label).sort((a,b)=>a.label.localeCompare(b.label));
+  }catch(e){console.warn('Cards:',e);}
+}
+const cardInfo=label=>CARDS.find(c=>c.label===label);
+const cardText=label=>{const c=cardInfo(label);return c&&c.holder?`${label} (${c.holder})`:label;};
+const me=()=>(account?.username||'').toLowerCase();
+async function cardsList(){
+  if(cardsListId)return cardsListId;
+  const created=await graph(`/sites/${SP_SITE}/lists`,{method:'POST',body:JSON.stringify({displayName:CARDS_LIST_NAME,columns:CARD_COLUMNS,list:{template:'genericList'}})});
+  cardsListId=created.id;
+  try{
+    const cols=await graph(`/sites/${SP_SITE}/lists/${cardsListId}/columns?$select=id,name`);
+    const title=cols.value.find(c=>c.name==='Title');
+    if(title)await graph(`/sites/${SP_SITE}/lists/${cardsListId}/columns/${title.id}`,{method:'PATCH',body:JSON.stringify({displayName:'Card'})});
+  }catch(e){console.warn('Rename Title:',e);}
+  return cardsListId;
+}
+// Adds the card, or updates it if a card with the same name is already on the list.
+async function saveCard(c){
+  const existing=CARDS.find(x=>x.id===c.id)||CARDS.find(x=>x.label===c.label);
+  const fields={Title:c.label,Last4:c.last4,Holder:c.holder,HolderEmail:c.email,Position:c.position};
+  if(DEMO){if(existing)Object.assign(existing,c,{id:existing.id});else CARDS.push({...c,id:'dc'+Date.now()});CARDS.sort((a,b)=>a.label.localeCompare(b.label));return;}
+  const lid=await cardsList();
+  if(existing)await graph(`/sites/${SP_SITE}/lists/${lid}/items/${existing.id}/fields`,{method:'PATCH',body:JSON.stringify(fields)});
+  else await graph(`/sites/${SP_SITE}/lists/${lid}/items`,{method:'POST',body:JSON.stringify({fields})});
+  await loadCards();
+}
+function drawCards(){
+  const used={};ALL.forEach(i=>{const k=i.fields.Card;if(k)used[k]=(used[k]||0)+1;});
+  const unlisted=Object.keys(used).filter(k=>!cardInfo(k)).sort();
+  $('cardsTable').innerHTML=(CARDS.length||unlisted.length)?`<thead><tr><th>Card</th><th>Cardholder</th><th>Email</th><th>Position</th><th class="num">Purchases</th><th></th></tr></thead>
+    <tbody>${CARDS.map(c=>`<tr><td>${esc(c.label)}</td><td>${esc(c.holder)}</td><td>${esc(c.email)}</td><td>${esc(c.position)}</td><td class="num">${used[c.label]||0}</td>
+      <td class="nowrap"><button type="button" class="rlink" onclick="editCard('${esc(c.id)}')">Edit</button><button type="button" class="rlink del" onclick="removeCard('${esc(c.id)}')">Remove</button></td></tr>`).join('')}
+    ${unlisted.map(k=>`<tr><td>${esc(k)}</td><td colspan="3"><span class="flag">Not on the list yet</span></td><td class="num">${used[k]}</td><td><button type="button" class="rlink" onclick="editCard('',${esc(JSON.stringify(k))})">Add</button></td></tr>`).join('')}</tbody>`
+    :'<tbody><tr><td class="empty">No cards yet. Add each company card and who holds it.</td></tr></tbody>';
+}
+function editCard(id,label){
+  const c=CARDS.find(x=>x.id===id);editingCard=c?c.id:null;
+  const name=c?c.label:(label||'');const m=name.match(/^(\w+) ending (\d{4})$/);
+  $('cfType').value=m?m[1]:'Amex';$('cfLast4').value=m?m[2]:'';
+  if(!c&&label){const f=ALL.find(i=>i.fields.Card===label)?.fields||{};$('cfHolder').value=f.Cardholder||'';$('cfPosition').value=f.CardholderPosition||'';$('cfEmail').value=(f.LoggedBy||'').toLowerCase();}
+  else{$('cfHolder').value=c?.holder||'';$('cfEmail').value=c?.email||'';$('cfPosition').value=c?.position||'';}
+  $('cardFormTitle').textContent=c?`Edit ${c.label}`:'Add a card';show('cardCancel',!!(c||label));$('cardMsg').innerHTML='';
+  $('cardForm').scrollIntoView({behavior:'smooth',block:'center'});$('cfLast4').focus();
+}
+function resetCardForm(){editingCard=null;$('cardForm').reset();$('cardFormTitle').textContent='Add a card';show('cardCancel',false);}
+async function submitCard(){
+  const last4=$('cfLast4').value.trim(),holder=$('cfHolder').value.trim(),email=$('cfEmail').value.trim().toLowerCase();
+  const msg=(t,k='err')=>$('cardMsg').innerHTML=`<div class="msg ${k}">${t}</div>`;
+  if(!/^\d{4}$/.test(last4))return msg('Enter the last 4 digits of the card.');
+  if(!holder)return msg('Enter the cardholder\'s name.');
+  if(email&&!/^[^@\s]+@[^@\s]+$/.test(email))return msg('That email doesn\'t look right.');
+  const label=`${$('cfType').value} ending ${last4}`;
+  $('cardSave').disabled=true;
+  try{
+    await saveCard({id:editingCard,label,last4,holder,email,position:$('cfPosition').value.trim()});
+    resetCardForm();msg(`<strong>Saved</strong>${esc(label)}, ${esc(holder)}.`,'ok');
+    drawCards();renderAccounts();fillCards();
+  }catch(e){if(e.message!=='Redirecting to sign in')msg('Could not save the card: '+esc(e.message));}
+  finally{$('cardSave').disabled=false;}
+}
+async function removeCard(id){
+  const c=CARDS.find(x=>x.id===id);if(!c)return;
+  if(!confirm(`Take ${c.label} (${c.holder}) off the card list?\n\nPurchases already logged on it are kept.`))return;
+  try{
+    if(DEMO)CARDS.splice(CARDS.indexOf(c),1);
+    else{await graph(`/sites/${SP_SITE}/lists/${cardsListId}/items/${id}`,{method:'DELETE'});await loadCards();}
+    drawCards();fillCards();
+  }catch(e){if(e.message!=='Redirecting to sign in')$('cardMsg').innerHTML=`<div class="msg err">Could not remove it: ${esc(e.message)}</div>`;}
+}
+// Fills the cardholder and position from the card list, and flags a card that isn't yours.
+function applyCard(){
+  const c=cardInfo($('card').value);
+  if(c){if(c.holder)$('cardholder').value=c.holder;if(c.position)$('position').value=c.position;}
+  const other=c&&c.email&&c.email!==me();
+  $('cardNote').innerHTML=other?`<span class="flag">This is ${esc(c.holder)}'s card.</span> Check it's the card that was used.`:'';
+}
+
+// ═══ Marlin OS activities ═══
+async function loadActivities(){
+  if(DEMO)ACTIVITIES=demoActivities();
+  else try{
+    const items=[];
+    let next=`${GRAPH}/sites/${SP_SITE}/lists/${OS_ACTIVITIES_LIST}/items?$expand=fields($select=Title,Start,End,Venue,BudgetAllocated,Status)&$top=999`;
+    while(next){const r=await graph(next);items.push(...r.value);next=r['@odata.nextLink'];}
+    ACTIVITIES=items.map(i=>{const f=i.fields||{};return{id:String(i.id),title:f.Title||'Untitled',start:String(f.Start||'').slice(0,10),end:String(f.End||f.Start||'').slice(0,10),venue:String(f.Venue||'').trim(),budget:Number(f.BudgetAllocated)||0,status:f.Status||''};})
+      .filter(a=>a.start&&a.status!=='Cancelled');
+  }catch(e){console.warn('Activities:',e);ACTIVITIES=[];}
+  show('activityField',ACTIVITIES.length>0);
+  fillActivities($('activity'),$('venue').value,$('date').value);
+  if(listId||DEMO)drawSheet();
+}
+function activityFits(a,business){
+  const keys=BUSINESS_VENUE_KEYS[business];if(!keys)return true;
+  const v=a.venue.toLowerCase();
+  return !v||/all venues|group/.test(v)||keys.some(k=>v.includes(k));
+}
+// Activities for the business, those around the purchase date first.
+function fillActivities(el,business,date,want){
+  if(!el||!ACTIVITIES)return;
+  const cur=want??el.value,d=date||todayISO();
+  const fits=ACTIVITIES.filter(a=>activityFits(a,business));
+  const near=fits.filter(a=>d>=addDays(a.start,-90)&&d<=addDays(a.end,30)).sort((a,b)=>Math.abs(dayDiff(a.start,d))-Math.abs(dayDiff(b.start,d)));
+  const nearIds=new Set(near.map(a=>a.id));
+  const other=fits.filter(a=>!nearIds.has(a.id)&&a.start>=addDays(d,-365)&&a.start<=addDays(d,365)).sort((a,b)=>b.start.localeCompare(a.start));
+  const opt=a=>`<option value="${esc(a.id)}">${esc(a.title)} · ${esc(fmtDate(a.start))}${a.venue?' · '+esc(a.venue):''}</option>`;
+  el.innerHTML='<option value="">Not linked to an activity</option>'
+    +(near.length?`<optgroup label="Around this date">${near.map(opt).join('')}</optgroup>`:'')
+    +(other.length?`<optgroup label="Other activities">${other.map(opt).join('')}</optgroup>`:'');
+  if(cur&&![...el.options].some(o=>o.value===cur)){const a=ACTIVITIES.find(x=>x.id===cur);if(a)el.insertAdjacentHTML('beforeend',opt(a));}
+  el.value=cur||'';
+}
+const activityTitle=id=>ACTIVITIES?.find(a=>a.id===String(id))?.title||'';
+function openLink(id){
+  linkItem=ALL.find(i=>String(i.id)===String(id));if(!linkItem)return;
+  const f=linkItem.fields;
+  $('linkWhat').textContent=`${f.Title||'Purchase'}, ${money(f.Amount)} · ${fmtDate(f.PurchaseDate)} · ${venueOf(f)}`;
+  fillActivities($('linkSel'),venueOf(f),(f.PurchaseDate||'').slice(0,10),f.ActivityId||'');
+  $('linkMsg').innerHTML='';show('linkDlg');$('linkSel').focus();
+}
+function closeLink(){show('linkDlg',false);linkItem=null;}
+async function saveLink(){
+  if(!linkItem)return;
+  const id=$('linkSel').value,fields={ActivityId:id,Activity:id?activityTitle(id):''};
+  $('linkSave').disabled=true;
+  try{
+    if(DEMO)Object.assign(linkItem.fields,fields);
+    else await graph(`/sites/${SP_SITE}/lists/${listId}/items/${linkItem.id}/fields`,{method:'PATCH',body:JSON.stringify(fields)});
+    const t=linkItem.fields.Title;closeLink();
+    status(id?`<strong>Linked</strong>${esc(t)} is now part of ${esc(fields.Activity)}.`:`<strong>Link removed</strong>${esc(t)} is no longer linked to an activity.`,'ok');
+    loadAll();
+  }catch(e){if(e.message!=='Redirecting to sign in')$('linkMsg').innerHTML=`<div class="msg err">Could not save: ${esc(e.message)}</div>`;}
+  finally{$('linkSave').disabled=false;}
+}
+
 // ═══ Form ═══
 function fillChoices(){
   $('venue').innerHTML='<option value="">Choose a business</option>'+BUSINESSES.map(([v,l])=>`<option value="${esc(v)}">${esc(l||v)}</option>`).join('');
-  $('venue').addEventListener('change',()=>{show('venueOther',$('venue').value==='Other');});
-  $('card').addEventListener('change',()=>{show('newCard',$('card').value==='__new');});
+  $('venue').addEventListener('change',()=>{show('venueOther',$('venue').value==='Other');fillActivities($('activity'),$('venue').value,$('date').value);});
+  $('date').addEventListener('change',()=>fillActivities($('activity'),$('venue').value,$('date').value));
+  $('card').addEventListener('change',()=>{show('newCard',$('card').value==='__new');applyCard();});
   $('later').addEventListener('change',()=>{show('laterHint',$('later').checked);if($('later').checked)$('drop').classList.remove('bad');});
   $('category').innerHTML='<option value="">Choose a category</option>'+CATEGORIES.map(c=>`<option>${esc(c)}</option>`).join('');
   $('amount').addEventListener('input',()=>{if(!gstTouched&&!$('noGst').checked)autoGst();});
@@ -556,13 +765,16 @@ function fillChoices(){
 }
 function knownCards(){
   const saved=JSON.parse(localStorage.getItem('frank.cards')||'[]');
-  return [...new Set([...saved,...ALL.map(i=>i.fields.Card).filter(Boolean)])].sort();
+  return [...new Set([...CARDS.map(c=>c.label),...saved,...ALL.map(i=>i.fields.Card).filter(Boolean)])].sort();
 }
+// Your own card (from the card list) is chosen for you.
 function fillCards(){
-  const el=$('card'),cur=el.value||localStorage.getItem('frank.card')||'',cards=knownCards();
-  el.innerHTML=(cards.length?'<option value="">Choose a card</option>':'')+cards.map(c=>`<option>${esc(c)}</option>`).join('')+'<option value="__new">Add a card…</option>';
+  const el=$('card'),mine=CARDS.find(c=>c.email&&c.email===me())?.label;
+  const cur=(el.value&&el.value!=='__new'?el.value:'')||mine||localStorage.getItem('frank.card')||'',cards=knownCards();
+  el.innerHTML=(cards.length?'<option value="">Choose a card</option>':'')+cards.map(c=>`<option value="${esc(c)}">${esc(cardText(c))}</option>`).join('')+'<option value="__new">Add a card…</option>';
   el.value=cards.includes(cur)?cur:(cards.length?'':'__new');
   show('newCard',el.value==='__new');
+  applyCard();
 }
 function autoGst(){const a=parseMoney($('amount').value);$('gst').value=isNaN(a)||!$('amount').value?'':(Math.round(a/11*100)/100).toFixed(2);}
 function newEntry(){
@@ -575,11 +787,13 @@ function newEntry(){
   fillCards();show('newCard',$('card').value==='__new');
   show('venueOther',false);show('laterHint',false);
   $('date').value=todayISO();
+  fillActivities($('activity'),'',$('date').value,'');
   const lastVenue=localStorage.getItem('frank.venue');if(lastVenue&&VENUES.includes(lastVenue))$('venue').value=lastVenue;
   formMsg('');
   show('saved',false);show('form');
   $('saveBtn').disabled=false;$('saveBtn').textContent='Save purchase';
   prefillMe();
+  fillActivities($('activity'),$('venue').value,$('date').value,'');
 }
 
 // Your details, filled in for you on any device: first what this device remembers from your last
@@ -594,7 +808,7 @@ function prefillMe(){
   const last=myLastEntry();
   if(!$('cardholder').value.trim())$('cardholder').value=last.Cardholder||PROFILE.displayName||account?.name||'';
   if(!$('position').value.trim())$('position').value=last.CardholderPosition||PROFILE.jobTitle||'';
-  if((!$('card').value||$('card').value==='__new')&&last.Card&&[...$('card').options].some(o=>o.value===last.Card)){$('card').value=last.Card;show('newCard',false);}
+  if((!$('card').value||$('card').value==='__new')&&last.Card&&[...$('card').options].some(o=>o.value===last.Card)){$('card').value=last.Card;show('newCard',false);applyCard();}
   const v=last.Venue&&venueOf(last);
   if(!$('venue').value&&v&&VENUES.includes(v))$('venue').value=v;
 }
@@ -710,6 +924,7 @@ function readForm(){
     gst:$('noGst').checked?0:parseMoney($('gst').value),
     category:$('category').value,
     purpose:$('purpose').value.trim(),
+    activityId:$('activity').value,
   };
   const missing=[];
   if(!file&&!v.later)missing.push('receipt (or tick "I\'ll add the receipt later")');
@@ -745,12 +960,19 @@ async function save(){
       Title:v.supplier,Cardholder:v.cardholder,CardholderPosition:v.position,Card:v.card,InvoiceNumber:v.invoice,LoggedBy:account.username,Venue:v.venue,
       PurchaseDate:v.date,Amount:v.amount,GST:v.gst,Category:v.category,Purpose:v.purpose,
       ReceiptLink:receipt.webUrl,ReceiptFileId:receipt.id,ReceiptName:receipt.name,Status:'Logged',
+      ActivityId:v.activityId,Activity:v.activityId?activityTitle(v.activityId):'',
     };
     if(DEMO){const id='demo'+Date.now();if(file)DEMO_FILES[id]=file;demoEntries.unshift({id,fields:{...fields},createdDateTime:new Date().toISOString()});}
     else await graph(`/sites/${SP_SITE}/lists/${listId}/items`,{method:'POST',body:JSON.stringify({fields})});
     localStorage.setItem('frank.venue',v.venue);
     localStorage.setItem('frank.cardholder',v.cardholder);localStorage.setItem('frank.position',v.position);localStorage.setItem('frank.card',v.card);
     localStorage.setItem('frank.cards',JSON.stringify([...new Set([...JSON.parse(localStorage.getItem('frank.cards')||'[]'),v.card])]));
+    // A card used for the first time goes on the card list. The email is only filled in when you
+    // logged your own card, so nobody else's purchases get tied to you.
+    if(!cardInfo(v.card)){
+      const mineToo=[PROFILE.displayName,account?.name].filter(Boolean).some(n=>n.trim().toLowerCase()===v.cardholder.toLowerCase());
+      saveCard({label:v.card,last4:(v.card.match(/(\d{4})$/)||[])[1]||'',holder:v.cardholder,email:mineToo?me():'',position:v.position}).catch(e=>console.warn('Card list:',e));
+    }
     $('savedText').textContent=`${v.supplier}, ${money(v.amount)} for ${v.venue} on ${fmtDate(v.date)}. `+(file?'The receipt is in 00. OS > Finance > Receipts.':'The receipt is marked as outstanding: add it from the Shared log when you have it.');
     show('form',false);show('saved');
     window.scrollTo({top:0,behavior:'smooth'});
@@ -872,11 +1094,20 @@ function drawSheet(){
   };
   $('byVenue').innerHTML=split('Venue');
   $('byCategory').innerHTML=split('Category',k=>MARKETING_CATEGORIES.includes(k));
+  show('actSplit',!!ACTIVITIES?.length);
+  if(ACTIVITIES?.length){
+    const g={};rows.filter(f=>f.ActivityId||MARKETING_CATEGORIES.includes(f.Category)).forEach(f=>{const k=f.ActivityId||'';(g[k]=g[k]||{n:0,title:f.Activity}).n+=Number(f.Amount)||0;});
+    const list=Object.entries(g).sort((a,b)=>(!a[0])-(!b[0])||b[1].n-a[1].n);
+    $('byActivity').innerHTML=list.length?list.map(([id,x])=>{
+      const a=ACTIVITIES.find(y=>y.id===id),name=id?(a?.title||x.title||'Activity'):'Marketing spend not linked',over=a?.budget&&x.n>a.budget;
+      return`<div class="srow"><span>${esc(name)}${a?.budget?`<div class="hint">Budget ${money(a.budget)}${over?' · <span class="flag">over budget</span>':` · ${money(a.budget-x.n)} left`}</div>`:''}</span><span class="n">${money(x.n)}</span><div class="track"><div class="fill${id?' mkt':''}" style="width:${a?.budget?Math.min(100,x.n/a.budget*100).toFixed(1):100}%"></div></div></div>`;
+    }).join(''):'<div class="hint">Nothing for these filters.</div>';
+  }
   if(!rows.length){$('sheet').innerHTML=`<tbody><tr><td class="empty">${ALL.length?'No purchases match these filters.':'No purchases logged yet.'}</td></tr></tbody>`;return;}
   $('sheet').innerHTML=`<thead><tr><th>Date</th><th>Cardholder</th><th>Business</th><th>Supplier</th><th>Category</th><th>Purpose</th><th class="num">Total paid</th><th class="num">GST</th><th>Receipt</th><th>Status</th></tr></thead>
   <tbody>${rows.map(f=>`<tr>
     <td class="nowrap">${esc(fmtDate(f.PurchaseDate))}</td><td>${esc(f.Cardholder)}<div class="hint">${esc(f.Card||'')}</div></td><td>${esc(venueOf(f))}</td><td>${esc(f.Title)}</td>
-    <td>${esc(f.Category)}</td><td>${esc(f.Purpose)}${f.InvoiceNumber?`<div class="hint">Invoice ${esc(f.InvoiceNumber)}</div>`:''}</td><td class="num">${money(f.Amount)}</td><td class="num">${money(f.GST)}</td>
+    <td>${esc(f.Category)}</td><td>${esc(f.Purpose)}${f.InvoiceNumber?`<div class="hint">Invoice ${esc(f.InvoiceNumber)}</div>`:''}${ACTIVITIES?.length?`<div class="hint">${f.ActivityId?`Activity: ${esc(activityTitle(f.ActivityId)||f.Activity)} <button type="button" class="rlink" onclick="openLink('${esc(idOf(f))}')">Change</button>`:`<button type="button" class="rlink" onclick="openLink('${esc(idOf(f))}')">Link to an activity</button>`}</div>`:''}</td><td class="num">${money(f.Amount)}</td><td class="num">${money(f.GST)}</td>
     <td>${hasReceipt(f)?`<button type="button" class="rlink" onclick="viewReceipt('${esc(idOf(f))}')">View</button>`:'<span class="flag">Missing</span>'}</td>
     <td>${esc(f.Status||'Logged')}<div><button type="button" class="rlink del" onclick="deleteEntry('${esc(idOf(f))}')">Delete</button></div></td></tr>`).join('')}</tbody>
   <tfoot><tr><td colspan="6">${rows.length} purchase${rows.length===1?'':'s'}</td><td class="num">${money(total)}</td><td class="num">${money(gst)}</td><td colspan="2"></td></tr></tfoot>`;
@@ -925,9 +1156,9 @@ async function attachLater(f){
 const FORM_COLS=['Transaction Date','Tax Invoice Attached','Business','Invoice Total (ex GST)','GST Payable','Invoice Total (inc GST)','Supplier','Description of Expense'];
 let accWired=false;
 function renderAccounts(){
-  const cards=[...new Set([...ALL.map(i=>i.fields.Card),STATEMENT?.card].filter(Boolean))].sort();
+  const cards=[...new Set([...CARDS.map(c=>c.label),...ALL.map(i=>i.fields.Card),STATEMENT?.card].filter(Boolean))].sort();
   const el=$('aCard'),cur=el.value;
-  el.innerHTML=cards.map(c=>`<option>${esc(c)}</option>`).join('')+(ALL.some(i=>!i.fields.Card)?'<option value="">Card not recorded</option>':'');
+  el.innerHTML=cards.map(c=>`<option value="${esc(c)}">${esc(cardText(c))}</option>`).join('')+(ALL.some(i=>!i.fields.Card)?'<option value="">Card not recorded</option>':'');
   if([...el.options].some(o=>o.value===cur))el.value=cur;
   if(!$('aTo').value){
     // Default to last month: Amex statements close near month end.
@@ -937,6 +1168,7 @@ function renderAccounts(){
   }
   if(!accWired){['aCard','aFrom','aTo','aStatement'].forEach(id=>$(id).addEventListener('input',drawAccounts));accWired=true;}
   drawAccounts();
+  drawCards();
 }
 function accRows(){
   const card=$('aCard').value,from=$('aFrom').value,to=$('aTo').value;
@@ -953,7 +1185,8 @@ function formRow(f){
 function accHead(items){
   const f=items.map(i=>i.fields);
   const names=[...new Set(f.map(x=>x.Cardholder).filter(Boolean))],pos=[...new Set(f.map(x=>x.CardholderPosition).filter(Boolean))];
-  return{name:names.join(', '),position:pos.join(', '),date:$('aTo').value,card:$('aCard').value};
+  const c=cardInfo($('aCard').value);
+  return{name:c?.holder||names.join(', '),position:c?.position||pos.join(', '),date:$('aTo').value,card:$('aCard').value};
 }
 function drawAccounts(){
   const items=accRows(),rows=items.map(i=>formRow(i.fields)),h=accHead(items);
@@ -1075,7 +1308,7 @@ function useStatement(st,fileName){
   const dates=charges.map(l=>l.date).sort();
   // Pick the card: a logged card whose last 4 digits end the statement's card number, else a new one.
   const digits=st.cardLastDigits||'';
-  const known=[...new Set(ALL.map(i=>i.fields.Card).filter(Boolean))];
+  const known=[...new Set([...CARDS.map(c=>c.label),...ALL.map(i=>i.fields.Card)].filter(Boolean))];
   const card=(digits&&known.find(c=>{const m=c.match(/(\d{4})\s*$/);return m&&digits.endsWith(m[1]);}))
     ||(digits?`${st.issuer&&/visa|master/i.test(st.issuer)?st.issuer.replace(/card/i,'').trim():'Amex'} ending ${digits.slice(-4)}`:$('aCard').value);
   const total=st.totalNewCharges||charges.reduce((t,l)=>t+Number(l.amount),0).toFixed(2);
@@ -1273,8 +1506,8 @@ function demoReceiptImage(f){
   [[f.Title||'Supplier',150],[fmtDate(f.PurchaseDate),200],[f.Purpose||'',250],['Total '+money(f.Amount),400],['GST '+money(f.GST),440]].forEach(([t,y])=>x.fillText(String(t).slice(0,40),40,y));
   return c.toDataURL('image/png');
 }
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('viewer').classList.contains('hidden'))closeViewer();});
-document.addEventListener('click',e=>{if(e.target.id==='viewer')closeViewer();});
+document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(!$('viewer').classList.contains('hidden'))closeViewer();else if(!$('linkDlg').classList.contains('hidden'))closeLink();});
+document.addEventListener('click',e=>{if(e.target.id==='viewer')closeViewer();if(e.target.id==='linkDlg')closeLink();});
 
 async function markSent(){
   const items=accRows().filter(i=>i.fields.Status!==SENT);
