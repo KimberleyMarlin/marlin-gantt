@@ -2137,6 +2137,7 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
         <div id="ptBreadcrumb" style="font-size:12px;color:var(--text3);margin-bottom:10px"></div>
         <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
           <button class="btn btn-s" id="ptTagAllBtn" onclick="ptTagAllUntaggedInFolder()" style="display:none">Tag all untagged in this folder</button>
+          <label style="display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text2)">AI model <select id="ptModelSel" onchange="ptSetModel(this.value)" style="font-size:11px;padding:2px 4px"><option value="opus">Opus: most detail</option><option value="haiku">Haiku: fastest, cheapest</option></select></label>
           <label style="display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text2);cursor:pointer"><input type="checkbox" onchange="ptToggleRename(this)" style="margin:0">Also rename files using AI names (e.g. WBC_drink_beer-…)</label>
           <div id="ptTagStatus" class="form-msg"></div>
         </div>
@@ -7388,7 +7389,7 @@ async function ptTagOne(itemId){
     const item=ptFindItem(itemId);
     const res=await ptFetch(PHOTO_TAGGING_BACKEND_URL,{
       method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-      body:JSON.stringify({driveId:DIGITAL_MEDIA_DRIVE_ID,itemId,name:item?.name||'',folderPath:ptCurrentFolderPath()||item?.path||''})
+      body:JSON.stringify({driveId:DIGITAL_MEDIA_DRIVE_ID,itemId,name:item?.name||'',folderPath:ptCurrentFolderPath()||item?.path||'',model:ptModel})
     });
     const result=await res.json().catch(()=>({}));
     if(!res.ok)throw new Error(result.error||`Photo tagger error (HTTP ${res.status})`);
@@ -7450,7 +7451,7 @@ function ptRunSummary(r,total,label){
 
 // Tags up to PT_TAG_CONCURRENCY photos at once — each one is a separate AI call, so running a few
 // in parallel cuts a folder's wait several-fold without tripping rate limits.
-const PT_TAG_CONCURRENCY=2;
+const PT_TAG_CONCURRENCY=3;
 // ── Patient SharePoint calls for Photo Tagging. When Microsoft answers 429 (too many requests) or
 // 503, every photo call pauses together for the time Microsoft asks (Retry-After; 60 s if it gives
 // none), shows a note, then carries on by itself, up to 12 times (about 15 minutes).
@@ -7521,11 +7522,100 @@ const PT_SCAN_CONCURRENCY=6;
 // starting another (which is what got SharePoint to throttle the library).
 let ptScanPromise=null;
 function ptScanOnce(onProgress){
-  if(!ptScanPromise)ptScanPromise=ptBuildFullIndex(onProgress).then(idx=>{ptFullIndex=idx;ptSaveIndexCache(idx);return idx;}).finally(()=>{ptScanPromise=null;});
+  if(!ptScanPromise)ptScanPromise=ptBuildFullIndex(onProgress).then(idx=>{ptFullIndex=idx;ptBuiltAt=Date.now();ptSaveIndexCache(idx);return idx;}).finally(()=>{ptScanPromise=null;});
   return ptScanPromise;
 }
 const ptScanError=e=>/429|throttl/i.test(e.message)?'SharePoint is still busy after waiting about 15 minutes. Close other tabs that have the OS open, wait half an hour, then press Search all again.':'Scan failed: '+e.message;
+// ── Fastest scan: the library's change feed (delta) lists every file and folder in big, cheap pages,
+// then one light read of the tags column adds the tags. The feed also hands back a bookmark, so the
+// next refresh asks only "what changed since?" instead of reading the whole library again.
+async function ptPaged(url,token,onPage){
+  let next=url,last={},pages=0;
+  while(next&&pages<1000){
+    const res=await ptFetch(next,{headers:{Authorization:'Bearer '+token}});
+    if(!res.ok)throw new Error('HTTP '+res.status+': '+(await res.text().catch(()=>'')).slice(0,200));
+    last=await res.json();pages++;onPage(last.value||[],pages);
+    next=last['@odata.nextLink']||'';
+  }
+  return last['@odata.deltaLink']||'';
+}
+function ptFolderPath(parentId){
+  const out=[];let id=parentId,guard=0;
+  while(id&&ptFolderMap[id]&&guard++<60){const [name,up]=ptFolderMap[id];if(up===null)break;out.unshift(name);id=up;}
+  return['Digital Media library',...out].join('/');
+}
+function ptDeltaFile(d){
+  return{id:d.id,name:d.name,webUrl:d.webUrl||'',path:ptFolderPath(d.parentReference?.id),thumb:'',tags:'',size:d.size||0,hash:d.file?.hashes?.quickXorHash||d.file?.hashes?.sha256Hash||''};
+}
+const PT_DELTA_SELECT='$select=id,name,file,folder,root,size,webUrl,parentReference,deleted';
+async function ptBuildIndexFromDelta(onProgress){
+  const token=await getToken(),files=[];ptFolderMap={};
+  const link=await ptPaged(`${PT_DRIVE_BASE()}/root/delta?$top=999&${PT_DELTA_SELECT}`,token,(vals)=>{
+    for(const d of vals){
+      if(d.deleted)continue;
+      if(d.root)ptFolderMap[d.id]=['',null];
+      else if(d.folder)ptFolderMap[d.id]=[d.name,d.parentReference?.id||null];
+      else if(d.file&&ptIsImage(d.name))files.push(d);
+    }
+    if(onProgress)onProgress(0,files.length);
+  });
+  const index=files.map(ptDeltaFile);
+  // Tags live in the library's AITags column: read just that column and match by folder + file name.
+  const key=(path,name)=>(path+'/'+name).toLowerCase(),byKey=new Map(index.map(it=>[key(it.path,it.name),it]));
+  let tagged=0,matched=0;
+  await ptPaged(`${PT_DRIVE_BASE()}/list/items?$top=999&$select=id&$expand=fields($select=FileRef,AITags)`,token,(vals)=>{
+    for(const li of vals){const f=li.fields||{};if(!f.AITags)continue;tagged++;
+      const parts=decodeURIComponent(String(f.FileRef||'')).split('/').filter(Boolean);
+      const folders=parts[0]==='sites'?parts.slice(3,-1):parts.slice(1,-1);
+      const it=byKey.get(key(['Digital Media library',...folders].join('/'),parts[parts.length-1]||''));
+      if(it){it.tags=f.AITags;matched++;}
+    }
+    if(onProgress)onProgress(0,index.length);
+  });
+  // If the names did not line up (an unusual library address), use the slower scan so no tags go missing.
+  if(tagged&&matched<tagged*0.9)throw new Error(`tag match ${matched}/${tagged}`);
+  ptDeltaLink=link;
+  return index;
+}
+// Asks the change feed what changed since the last scan and updates the saved index. Returns how many
+// photos changed. New or changed photos get their tags read in small batches.
+let ptDeltaRunning=null;
+function ptDeltaUpdate(force){
+  if(!ptDeltaLink||!ptFullIndex)return Promise.resolve(0);
+  if(!force&&Date.now()-ptBuiltAt<5*60*1000)return Promise.resolve(0);
+  if(!ptDeltaRunning)ptDeltaRunning=(async()=>{
+    const token=await getToken(),changed=[],gone=new Set();
+    const link=await ptPaged(ptDeltaLink,token,vals=>{
+      for(const d of vals){
+        if(d.deleted){gone.add(d.id);delete ptFolderMap[d.id];continue;}
+        if(d.root)ptFolderMap[d.id]=['',null];
+        else if(d.folder)ptFolderMap[d.id]=[d.name,d.parentReference?.id||null];
+        else if(d.file&&ptIsImage(d.name))changed.push(d);
+      }
+    });
+    if(changed.length>400)throw new Error('too many changes for a quick refresh');
+    const byId=new Map(ptFullIndex.map(it=>[it.id,it]));
+    for(const d of changed){const fresh=ptDeltaFile(d),old=byId.get(d.id);
+      if(old){fresh.tags=old.tags;Object.assign(old,fresh);}else{ptFullIndex.push(fresh);byId.set(d.id,fresh);}}
+    if(gone.size)ptFullIndex=ptFullIndex.filter(it=>!gone.has(it.id));
+    for(let i=0;i<changed.length;i+=20){
+      const chunk=changed.slice(i,i+20);
+      const res=await ptFetch('https://graph.microsoft.com/v1.0/$batch',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+        body:JSON.stringify({requests:chunk.map((d,n)=>({id:String(n),method:'GET',url:`/sites/${SP_SITE}/drives/${DIGITAL_MEDIA_DRIVE_ID}/items/${d.id}/listItem?$select=id&$expand=fields($select=AITags)`}))})});
+      const data=await res.json().catch(()=>({}));
+      (data.responses||[]).forEach(r=>{const it=byId.get(chunk[Number(r.id)].id);if(it&&r.status===200)it.tags=r.body?.fields?.AITags||'';});
+    }
+    ptDeltaLink=link||ptDeltaLink;ptBuiltAt=Date.now();ptSaveIndexCache(ptFullIndex);
+    return changed.length+gone.size;
+  })().finally(()=>{ptDeltaRunning=null;});
+  return ptDeltaRunning;
+}
 async function ptBuildFullIndex(onProgress){
+  try{return await ptBuildIndexFromDelta(onProgress);}
+  catch(e){
+    if(/429|throttl/i.test(e.message))throw e;
+    console.warn('Change-feed scan failed, using the list scan:',e);ptDeltaLink='';
+  }
   try{return await ptBuildIndexFromList(onProgress);}
   catch(e){
     // When SharePoint is throttling, walking every folder would only make it worse.
@@ -7597,8 +7687,9 @@ function ptNormalizeIndexItem(it,path){
 const PT_INDEX_CACHE_KEY='marlinHub_ptFullIndex_v3';
 let ptSaveTimer=null;
 function ptSaveIndexSoon(){clearTimeout(ptSaveTimer);ptSaveTimer=setTimeout(()=>ptFullIndex&&ptSaveIndexCache(ptFullIndex),3000);}
+let ptDeltaLink='',ptFolderMap={},ptBuiltAt=0;
 function ptSaveIndexCache(index){
-  try{localStorage.setItem(PT_INDEX_CACHE_KEY,JSON.stringify({builtAt:Date.now(),index}));}
+  try{localStorage.setItem(PT_INDEX_CACHE_KEY,JSON.stringify({builtAt:ptBuiltAt||Date.now(),index,deltaLink:ptDeltaLink,folders:ptFolderMap}));}
   catch(e){console.warn('Could not cache the photo index (localStorage full or unavailable):',e);}
 }
 function ptLoadIndexCache(){
@@ -7606,13 +7697,22 @@ function ptLoadIndexCache(){
     const raw=localStorage.getItem(PT_INDEX_CACHE_KEY);
     if(!raw)return null;
     const parsed=JSON.parse(raw);
-    return Array.isArray(parsed?.index)?parsed:null;
+    if(!Array.isArray(parsed?.index))return null;
+    ptDeltaLink=parsed.deltaLink||'';ptFolderMap=parsed.folders||{};ptBuiltAt=parsed.builtAt||0;
+    return parsed;
   }catch(e){return null;}
 }
 // Forces a fresh scan — use after tagging a big batch of new photos, since the cache otherwise
 // only refreshes when a browser tab has never searched before (or its cache was cleared).
 async function ptRefreshIndex(){
-  ptFullIndex=null;
+  const st=document.getElementById('ptTagStatus');
+  if(!ptFullIndex){const c=ptLoadIndexCache();if(c)ptFullIndex=c.index;}
+  if(ptFullIndex&&ptDeltaLink){
+    if(st){st.textContent='Checking for new and changed photos…';st.className='form-msg';}
+    try{const n=await ptDeltaUpdate(true);if(st){st.textContent=n?`${n} new or changed photo${n===1?'':'s'} picked up.`:'Up to date: no new photos since the last check.';st.className='form-msg ok';}await ptSearch(true);return;}
+    catch(e){console.warn('Quick refresh failed, rescanning:',e);}
+  }
+  ptFullIndex=null;ptDeltaLink='';ptFolderMap={};
   localStorage.removeItem(PT_INDEX_CACHE_KEY);
   await ptSearch();
 }
@@ -7637,19 +7737,28 @@ function ptObserveThumbs(){
   document.querySelectorAll('#ptImages a[data-thumb-for]').forEach(a=>ptThumbObserver.observe(a));
 }
 // Thumbnail links for these photos, 20 per Graph $batch request; kept in PT_THUMBS for this visit.
+// Thumbnail links are also kept in this browser tab for 45 minutes, so going back and forth is instant.
+try{const t=JSON.parse(sessionStorage.getItem('ptThumbs')||'{}');if(Date.now()-(t.at||0)<45*60*1000)Object.entries(t.map||{}).forEach(([k,v])=>PT_THUMBS.set(k,v));}catch(e){}
+let ptThumbSaveTimer=null;
+function ptSaveThumbs(){clearTimeout(ptThumbSaveTimer);ptThumbSaveTimer=setTimeout(()=>{try{
+  const prev=JSON.parse(sessionStorage.getItem('ptThumbs')||'{}');
+  sessionStorage.setItem('ptThumbs',JSON.stringify({at:prev.at&&Date.now()-prev.at<45*60*1000?prev.at:Date.now(),map:Object.fromEntries([...PT_THUMBS].slice(-3000))}));}catch(e){}},1500);}
 async function ptThumbsFor(ids){
   const need=ids.filter(id=>!PT_THUMBS.has(id));
   if(need.length){
-    const token=await getToken();
-    for(let i=0;i<need.length;i+=20){
-      const chunk=need.slice(i,i+20);
+    const token=await getToken(),chunks=[];
+    for(let i=0;i<need.length;i+=20)chunks.push(need.slice(i,i+20));
+    // Up to 3 batches at once, so a screen of photos fills in one go.
+    await Promise.all(Array.from({length:Math.min(3,chunks.length)},async()=>{while(chunks.length){
+      const chunk=chunks.shift();
       try{
         const res=await ptFetch('https://graph.microsoft.com/v1.0/$batch',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
           body:JSON.stringify({requests:chunk.map((id,n)=>({id:String(n),method:'GET',url:`/sites/${SP_SITE}/drives/${DIGITAL_MEDIA_DRIVE_ID}/items/${id}/thumbnails?$select=medium,large`}))})});
         const data=await res.json();
         (data.responses||[]).forEach(r=>{const t=r.body?.value?.[0],url=t?.medium?.url||t?.large?.url||'';if(url)PT_THUMBS.set(chunk[Number(r.id)],url);});
       }catch(e){console.warn('Thumbnails:',e);}
-    }
+    }}));
+    ptSaveThumbs();
   }
   return PT_THUMBS;
 }
@@ -7676,8 +7785,19 @@ const PT_VENUE_WORDS={wbc:['wbc','whitfords','whitford'],lb:['lb','left bank','l
 const PT_FILTER_WORDS={drink:['drink','beer','cocktail','wine','spritz','coffee','pint'],people:['people','person','crowd','group'],'venue-interior':['venue-interior','interior','inside','indoor'],'venue-exterior':['venue-exterior','exterior','outside','facade'],'promo-artwork':['promo-artwork','artwork','poster','promo'],entertainment:['entertainment','live music','dj','band','trivia']};
 const PT_PEOPLE_RE=/\b(one|couple|group|crowd|person|people|man|men|woman|women|family|kids|child|children|staff|bartender|chef)\b/;
 let ptFilterState={};
-const ptHas=(text,word)=>new RegExp(`(^|[^a-z0-9])${word.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}(s|es)?($|[^a-z0-9])`).test(text);
-function ptFilterTest(it,key,val){
+const PT_RE=new Map();
+const ptHas=(text,word)=>{let re=PT_RE.get(word);if(!re){re=new RegExp(`(^|[^a-z0-9])${word.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}(s|es)?($|[^a-z0-9])`);PT_RE.set(word,re);}return re.test(text);};
+// Each photo's filter answers are worked out once and remembered until its tags change, so
+// clicking a filter with thousands of photos stays instant.
+const PT_FACETS=new WeakMap();
+function ptFacets(it){
+  const sig=ptTagsOf(it)+'|'+(it.path||'')+'|'+(it.name||''),c=PT_FACETS.get(it);
+  if(c&&c.sig===sig)return c.set;
+  const set=new Set();for(const g of PT_FILTERS)for(const [v] of g.opts)if(ptFilterTestRaw(it,g.key,v))set.add(g.key+':'+v);
+  PT_FACETS.set(it,{sig,set});return set;
+}
+function ptFilterTest(it,key,val){return ptFacets(it).has(key+':'+val);}
+function ptFilterTestRaw(it,key,val){
   const tags=ptTagsOf(it).toLowerCase();
   if(key==='tagged')return !tags.trim();
   if(key==='people')return val==='any'?PT_PEOPLE_RE.test(tags):!!tags.trim()&&!PT_PEOPLE_RE.test(tags);
@@ -7718,6 +7838,7 @@ function ptRenderSelBar(){
     <button type="button" class="btn btn-p" style="font-size:11px;padding:4px 10px" onclick="ptCopyLinks()">Copy links</button>
     <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" id="ptZipBtn" onclick="ptDownloadPicks()">Download as zip</button>
     <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" id="ptBulkAiBtn" onclick="ptBulkAiTag()">Tag with AI</button>
+    <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptCompareModels()">Compare Opus and Haiku</button>
     <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptBulkTags('add')">Add tags</button>
     <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptBulkTags('remove')">Remove tags</button>
     <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptClearPicks()">Clear</button>
@@ -7735,6 +7856,53 @@ async function ptBulkAiTag(){
   const btn=document.getElementById('ptBulkAiBtn');if(btn)btn.disabled=true;
   await ptRunPool(ids,id=>ptTagOne(id),'Tagged');
   if(btn)btn.disabled=false;
+}
+// ── Which Claude model tags photos. Opus gives the most detail; Haiku is several times quicker and
+// about a tenth of the cost. "Compare Opus and Haiku" tags a few picked photos with both, side by side,
+// without saving anything, so the choice can be made on your own photos.
+let ptModel=localStorage.getItem('ptModel')==='haiku'?'haiku':'opus';
+function ptSetModel(v){ptModel=v==='haiku'?'haiku':'opus';localStorage.setItem('ptModel',ptModel);const sel=document.getElementById('ptModelSel');if(sel)sel.value=ptModel;}
+setTimeout(()=>{const sel=document.getElementById('ptModelSel');if(sel)sel.value=ptModel;},0);
+async function ptAskTagger(itemId,model){
+  const item=ptFindItem(itemId),token=await getToken(true),t0=Date.now();
+  const res=await ptFetch(PHOTO_TAGGING_BACKEND_URL,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({driveId:DIGITAL_MEDIA_DRIVE_ID,itemId,name:item?.name||'',folderPath:item?.path||'',model})});
+  const r=await res.json().catch(()=>({}));
+  if(!res.ok)throw new Error(r.error||'HTTP '+res.status);
+  return{tags:r.tags||'',model:r.model||'',seconds:r.seconds||Math.round((Date.now()-t0)/100)/10};
+}
+async function ptCompareModels(){
+  const ids=[...ptSelected.keys()].slice(0,8);if(!ids.length)return;
+  if(!PHOTO_TAGGING_BACKEND_URL)return alert('AI tagging is off until the Azure photo tagger is connected.');
+  await ptThumbsFor(ids);
+  const wrap=document.createElement('div');
+  wrap.style.cssText='position:fixed;inset:0;background:rgba(20,20,20,.35);z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px';
+  const cell='padding:8px;border-top:1px solid var(--border);vertical-align:top;font-size:12px';
+  wrap.innerHTML=`<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:16px;width:min(900px,100%);max-height:88vh;overflow:auto">
+    <div style="font-weight:600;margin-bottom:4px">Opus and Haiku on ${ids.length} of your photos</div>
+    <div style="font-size:12px;color:var(--text3);margin-bottom:10px">Nothing is saved: this only shows what each model would tag.${ptSelected.size>8?' Only the first 8 picked photos are compared.':''}</div>
+    <table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left;font-size:11px;width:110px"></th><th style="text-align:left;font-size:11px">Opus (most detail)</th><th style="text-align:left;font-size:11px">Haiku (fastest, cheapest)</th></tr></thead>
+    <tbody>${ids.map(id=>`<tr><td style="${cell}"><div style="width:100px;height:75px;background:var(--surface2) center/cover no-repeat;background-image:url('${(PT_THUMBS.get(id)||'').replace(/'/g,'%27')}')"></div><div style="font-size:10px;color:var(--text3);word-break:break-all;margin-top:3px">${escapeAttr(ptFindItem(id)?.name||'')}</div></td><td style="${cell}" id="ptCmp-opus-${id}">Asking…</td><td style="${cell}" id="ptCmp-haiku-${id}">Asking…</td></tr>`).join('')}</tbody></table>
+    <div id="ptCmpSum" style="font-size:12px;margin:12px 0"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+      <button type="button" class="btn btn-s" data-close>Close</button>
+      <button type="button" class="btn btn-s" data-use="opus">Keep using Opus</button>
+      <button type="button" class="btn btn-p" data-use="haiku">Use Haiku from now on</button>
+    </div></div>`;
+  document.body.appendChild(wrap);
+  wrap.addEventListener('click',e=>{const u=e.target.closest('[data-use]');if(u){ptSetModel(u.dataset.use);wrap.remove();const st=document.getElementById('ptTagStatus');if(st){st.textContent=`AI tagging now uses ${u.dataset.use==='haiku'?'Haiku':'Opus'}.`;st.className='form-msg ok';}}
+    else if(e.target.closest('[data-close]')||e.target===wrap)wrap.remove();});
+  const times={opus:[],haiku:[]},used={opus:new Set(),haiku:new Set()};
+  const jobs=ids.flatMap(id=>['opus','haiku'].map(m=>({id,m})));
+  await Promise.all(Array.from({length:3},async()=>{while(jobs.length){const {id,m}=jobs.shift(),el=document.getElementById(`ptCmp-${m}-${id}`);
+    try{const r=await ptAskTagger(id,m);times[m].push(r.seconds);used[m].add(r.model);
+      if(el)el.innerHTML=`${escapeAttr(r.tags)}<div style="color:var(--text3);font-size:10px;margin-top:4px">${r.seconds} s</div>`;}
+    catch(err){if(el)el.textContent='Failed: '+err.message;}}}));
+  const avg=a=>a.length?(a.reduce((x,y)=>x+y,0)/a.length).toFixed(1):'–';
+  const sum=document.getElementById('ptCmpSum');
+  if(sum)sum.innerHTML=[...used.haiku].some(m=>/opus/.test(m))
+    ?'<span style="color:var(--attention,#a64a24)">The photo tagger in Azure has not been updated yet, so both columns used Opus. Run the redeploy command in Azure Cloud Shell, then compare again.</span>'
+    :`Average time a photo: Opus ${avg(times.opus)} s, Haiku ${avg(times.haiku)} s. Cost a photo: Opus about 1 to 2 cents, Haiku well under a tenth of a cent.`;
 }
 async function ptBulkTags(mode){
   const ids=[...ptSelected.keys()];if(!ids.length)return;
@@ -7792,18 +7960,25 @@ function ptWordForms(w){
   if(w.length>3&&w.endsWith('s'))out.add(w.slice(0,-1));else out.add(w+'s');
   return[...out];
 }
+const PT_TEXT=new WeakMap();
+function ptText(it){
+  const sig=ptTagsOf(it)+'|'+(it.name||'')+'|'+(it.path||''),c=PT_TEXT.get(it);
+  if(c&&c.sig===sig)return c;
+  const v={sig,tags:ptTagsOf(it).toLowerCase(),rest:`${it.name||''} ${it.path||''}`.toLowerCase().replace(/[_\-./]+/g,' ')};
+  PT_TEXT.set(it,v);return v;
+}
 function ptMatch(index,q){
   const words=String(q||'').toLowerCase().split(/[\s,]+/).filter(w=>w&&!['a','an','the','and','of','at','in','with','for'].includes(w));
   if(!words.length)return index;
   return index.map(it=>{
-    const tags=ptTagsOf(it).toLowerCase(),rest=`${it.name||''} ${it.path||''}`.toLowerCase().replace(/[_\-./]+/g,' ');
+    const t=ptText(it),tags=t.tags,rest=t.rest;
     let score=0;
     for(const w of words){const forms=ptWordForms(w);
       if(forms.some(f=>tags.includes(f)))score+=2;else if(forms.some(f=>rest.includes(f)))score+=1;else return null;}
     return{it,score};
   }).filter(Boolean).sort((a,b)=>b.score-a.score).map(x=>x.it);
 }
-async function ptSearch(){
+async function ptSearch(quiet){
   const q=(document.getElementById('ptSearchInput').value||'').trim().toLowerCase();
   const statusEl=document.getElementById('ptTagStatus');
   const foldersEl=document.getElementById('ptFolders');
@@ -7817,9 +7992,10 @@ async function ptSearch(){
     const cached=ptLoadIndexCache();
     if(cached){
       ptFullIndex=cached.index;
-      if(statusEl){statusEl.textContent=`Using a saved index from ${new Date(cached.builtAt).toLocaleString('en-AU')} — hit Refresh index if you've added new photos.`;statusEl.className='form-msg';}
     }
   }
+  // Quietly pick up photos added or changed since the last check (at most every 5 minutes).
+  if(ptFullIndex&&ptDeltaLink)ptDeltaUpdate().then(n=>{if(n&&ptMode==='search')ptSearch(true);}).catch(e=>console.warn('Photo refresh:',e));
   if(!ptFullIndex){
     imagesEl.innerHTML='';
     if(statusEl){statusEl.textContent='Scanning the whole library the first time \u2014 this can take a minute, later searches are instant…';statusEl.className='form-msg';}
@@ -7834,7 +8010,7 @@ async function ptSearch(){
   }
   const words=ptMatch(ptFullIndex,q),matches=words.filter(it=>ptPassFilters(it));
   ptRenderFilters(words);
-  if(statusEl){statusEl.textContent=`${matches.length} image${matches.length!==1?'s':''} match${matches.length===1?'es':''}.`;statusEl.className='form-msg ok';}
+  if(statusEl&&!quiet){statusEl.textContent=`${matches.length} image${matches.length!==1?'s':''} match${matches.length===1?'es':''}.`;statusEl.className='form-msg ok';}
   ptCurrentItems=matches;
   if(matches.length)ptRenderResults(matches);else{document.getElementById('ptMore')?.remove();imagesEl.innerHTML='<div style="padding:20px;text-align:center;color:var(--text3)">No matches.</div>';}
   ptRenderSelBar();

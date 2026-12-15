@@ -1,6 +1,9 @@
 import { VENUES, SCENES, PREFERRED_SUBJECTS, MOODS } from './vocabulary.js';
 
 export const MODEL = 'claude-opus-5-5';
+// Models the OS may ask for. Haiku is several times quicker and far cheaper; Opus is the default.
+export const MODELS = { opus: 'claude-opus-5-5', haiku: 'claude-haiku-5-5' };
+export const modelFor = (choice) => MODELS[choice] || MODEL;
 
 const VENUE_CODES = [...Object.keys(VENUES), 'unknown'];
 

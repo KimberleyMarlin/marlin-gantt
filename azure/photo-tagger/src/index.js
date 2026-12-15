@@ -2,7 +2,7 @@ import { app } from '@azure/functions';
 import './receipt-function.js';
 import './statement-function.js';
 import Anthropic from '@anthropic-ai/sdk';
-import { MODEL, TAG_SCHEMA, SYSTEM_PROMPT, tagsString, tenantOf, userOf, userAllowed, buildUserPrompt } from './tagger.js';
+import { modelFor, MODEL, TAG_SCHEMA, SYSTEM_PROMPT, tagsString, tenantOf, userOf, userAllowed, buildUserPrompt } from './tagger.js';
 
 // Digital Media library drive. Only photos in this library can be tagged.
 const DEFAULT_DRIVE_ID = 'b!nNEymQHH-USapvbmTivj6MUjOnOvRKdGt3tKLEHQKgW6fFNcyMOoR51GxWrNifrc';
@@ -38,7 +38,8 @@ app.http('tag-photo', {
 
     let body;
     try { body = await request.json(); } catch { return json(400, { error: 'Invalid request body.' }); }
-    const { driveId, itemId, name, folderPath } = body || {};
+    const { driveId, itemId, name, folderPath, model: modelChoice } = body || {};
+    const model = modelFor(modelChoice);
     if (driveId !== allowedDrive) return json(403, { error: 'Only photos in the Digital Media library can be tagged.' });
     if (!/^[A-Za-z0-9!_.-]{1,200}$/.test(String(itemId || ''))) return json(400, { error: 'Invalid photo id.' });
 
@@ -59,11 +60,12 @@ app.http('tag-photo', {
     // 3. Ask Claude for structured tags.
     let response;
     try {
+      const started = Date.now();
       response = await anthropic().beta.messages.create({
-        model: MODEL,
+        model,
         max_tokens: 4000,
-        betas: ['server-side-fallback-2026-07-01'],
-        fallbacks: 'default',
+        // Opus can fall back to another model if its safety check declines; Haiku has no fallback.
+        ...(model === MODEL ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' } : {}),
         output_config: { effort: 'low', format: { type: 'json_schema', schema: TAG_SCHEMA } },
         system: SYSTEM_PROMPT,
         messages: [{
@@ -74,6 +76,7 @@ app.http('tag-photo', {
           ],
         }],
       });
+      response._ms = Date.now() - started;
     } catch (error) {
       if (error instanceof Anthropic.RateLimitError) return json(429, { error: 'The AI is busy. Wait a minute and try again.' });
       if (error instanceof Anthropic.AuthenticationError) {
@@ -108,6 +111,8 @@ app.http('tag-photo', {
       mood: tags.mood,
       caption: tags.caption,
       suggestedName: tags.suggested_name,
+      model: response.model,
+      seconds: Math.round((response._ms || 0) / 100) / 10,
     });
   },
 });
