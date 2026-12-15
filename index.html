@@ -7271,15 +7271,73 @@ function ptApplyTagsUpdate(itemId,tagsString,tile){
   return inMemory;
 }
 
+// ── Tag picker: a small window with the photo's tags as removable chips, a box with a dropdown
+// of every tag already used in the library (most used first), and the top tags as one-click chips.
+function ptAllTags(limitTo){
+  const counts=new Map(),seen=new Set();
+  const add=it=>{if(!it||seen.has(it.id))return;seen.add(it.id);
+    ptTagsOf(it).split(',').map(t=>t.trim()).filter(Boolean).forEach(t=>{const k=t.toLowerCase(),c=counts.get(k);c?c.n++:counts.set(k,{tag:t,n:1});});};
+  if(limitTo)limitTo.forEach(add);else{(ptFullIndex||[]).forEach(add);ptCurrentItems.forEach(add);}
+  return[...counts.values()].sort((a,b)=>b.n-a.n||a.tag.localeCompare(b.tag));
+}
+function ptTagDialog({title,initial=[],options,okLabel='Save',single=false}){
+  return new Promise(done=>{
+    let chosen=[...initial];
+    const wrap=document.createElement('div');
+    wrap.style.cssText='position:fixed;inset:0;background:rgba(20,20,20,.35);z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px';
+    wrap.innerHTML=`<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:16px;width:min(520px,100%);max-height:85vh;overflow:auto">
+      <div style="font-weight:600;margin-bottom:10px">${title}</div>
+      <div id="ptTdChosen" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px"></div>
+      <div style="display:flex;gap:6px;margin-bottom:6px">
+        <input id="ptTdIn" list="ptTdList" placeholder="${single?'Pick a tag':'Pick or type a tag, then Enter'}" style="flex:1;font-size:13px;padding:6px 8px">
+        <button type="button" class="btn btn-s" id="ptTdAdd">Add</button>
+      </div>
+      <datalist id="ptTdList">${options.map(o=>`<option value="${escapeAttr(o.tag)}">${o.n} photo${o.n===1?'':'s'}</option>`).join('')}</datalist>
+      <div style="font-size:11px;color:var(--text3);margin:10px 0 6px">${options.length?'Most used tags (click to add)':'No tags yet: scan the library with Search all to fill this list.'}</div>
+      <div id="ptTdTop" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button type="button" class="btn btn-s" id="ptTdCancel">Cancel</button>
+        <button type="button" class="btn btn-p" id="ptTdOk">${okLabel}</button>
+      </div></div>`;
+    document.body.appendChild(wrap);
+    const $=id=>wrap.querySelector('#'+id),inp=$('ptTdIn');
+    const chip=(t,x)=>`<span style="display:inline-flex;align-items:center;gap:4px;font-size:12px;padding:3px 8px;border:1px solid var(--border);border-radius:12px;background:var(--surface2)">${escapeAttr(t)}${x}</span>`;
+    const draw=()=>{
+      $('ptTdChosen').innerHTML=chosen.length?chosen.map((t,i)=>chip(t,`<button type="button" data-rm="${i}" style="border:0;background:none;cursor:pointer;color:var(--text3);font-size:13px;padding:0" title="Remove">×</button>`)).join(''):'<span style="font-size:12px;color:var(--text3)">None chosen yet</span>';
+      const has=new Set(chosen.map(t=>t.toLowerCase()));
+      $('ptTdTop').innerHTML=options.filter(o=>!has.has(o.tag.toLowerCase())).slice(0,30).map(o=>`<button type="button" class="btn btn-s" data-add="${escapeAttr(o.tag)}" style="font-size:11px;padding:3px 8px">${escapeAttr(o.tag)} <span style="color:var(--text3)">${o.n}</span></button>`).join('');
+    };
+    const add=t=>{t=(t||'').trim();if(!t)return;
+      t.split(',').map(x=>x.trim()).filter(Boolean).forEach(x=>{
+        const known=options.find(o=>o.tag.toLowerCase()===x.toLowerCase());x=known?known.tag:x;
+        if(single)chosen=[x];else if(!chosen.some(c=>c.toLowerCase()===x.toLowerCase()))chosen.push(x);});
+      inp.value='';draw();inp.focus();};
+    const close=v=>{wrap.remove();done(v);};
+    wrap.addEventListener('mousedown',e=>{wrap._down=e.target===wrap;});
+    wrap.addEventListener('click',e=>{
+      if(e.target===wrap&&wrap._down)return close(null);
+      const rm=e.target.closest('[data-rm]'),ad=e.target.closest('[data-add]');
+      if(rm){chosen.splice(+rm.dataset.rm,1);draw();}
+      if(ad)add(ad.dataset.add);
+    });
+    inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();add(inp.value);}if(e.key==='Escape')close(null);});
+    inp.addEventListener('change',()=>{if(options.some(o=>o.tag===inp.value))add(inp.value);});
+    $('ptTdAdd').onclick=()=>add(inp.value);
+    $('ptTdCancel').onclick=()=>close(null);
+    $('ptTdOk').onclick=()=>{if(inp.value.trim())add(inp.value);close(chosen);};
+    draw();inp.focus();
+  });
+}
+
 // Manual correction for a wrong AI label (e.g. a beef skewer tagged "chicken") — Vision would
 // likely just repeat the same mistake on a re-tag, so this edits the stored tags directly instead.
 function ptEditTags(itemId){
-  const current=ptTagsOf(ptCurrentItems.find(it=>it.id===itemId)||{});
-  const next=prompt('Edit tags (comma-separated):',current);
-  if(next===null)return;
-  const trimmed=next.trim();
-  if(trimmed===current.trim())return;
-  ptSaveTagsManually(itemId,trimmed);
+  const current=ptTagsOf(ptCurrentItems.find(it=>it.id===itemId)||ptFindItem(itemId)||{});
+  ptTagDialog({title:'Edit tags',initial:current.split(',').map(t=>t.trim()).filter(Boolean),options:ptAllTags()}).then(list=>{
+    if(!list)return;const trimmed=list.join(', ');
+    if(trimmed===current.trim())return;
+    ptSaveTagsManually(itemId,trimmed);
+  });
 }
 async function ptSaveTagsManually(itemId,tagsString,silent){
   const tile=document.getElementById('pt-item-'+itemId);
@@ -7638,7 +7696,7 @@ function ptRenderSelBar(){
     <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" id="ptZipBtn" onclick="ptDownloadPicks()">Download as zip</button>
     <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" id="ptBulkAiBtn" onclick="ptBulkAiTag()">Tag with AI</button>
     <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptBulkTags('add')">Add tags</button>
-    <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptBulkTags('remove')">Remove a tag</button>
+    <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptBulkTags('remove')">Remove tags</button>
     <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptClearPicks()">Clear</button>
     <span id="ptSelMsg" style="font-size:11px;color:var(--text3)"></span>`
     :`<span style="font-size:12px;color:var(--text3)">Tick Pick on photos to copy their links or download them together.</span>${shown?`<button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptPickAll()">Pick all ${shown} shown</button>`:''}`;
@@ -7657,9 +7715,12 @@ async function ptBulkAiTag(){
 }
 async function ptBulkTags(mode){
   const ids=[...ptSelected.keys()];if(!ids.length)return;
-  const words=prompt(mode==='add'?`Tags to add to ${ids.length} photo${ids.length===1?'':'s'} (comma-separated, e.g. christmas 2026, hero shot):`:`Tag to remove from ${ids.length} photo${ids.length===1?'':'s'}:`,'');
-  if(!words||!words.trim())return;
-  const list=words.split(',').map(w=>w.trim()).filter(Boolean),low=list.map(w=>w.toLowerCase());
+  const n=`${ids.length} photo${ids.length===1?'':'s'}`;
+  const list=await ptTagDialog(mode==='add'
+    ?{title:`Add tags to ${n}`,options:ptAllTags(),okLabel:'Add tags'}
+    :{title:`Remove tags from ${n}`,options:ptAllTags(ids.map(ptFindItem).filter(Boolean)),okLabel:'Remove tags'});
+  if(!list||!list.length)return;
+  const low=list.map(w=>w.toLowerCase());
   await ptRunPool(ids,async id=>{
     const it=ptFindItem(id),cur=ptTagsOf(it||{}).split(',').map(t=>t.trim()).filter(Boolean);
     const out=mode==='add'?[...cur,...list.filter(w=>!cur.some(t=>t.toLowerCase()===w.toLowerCase()))]:cur.filter(t=>!low.includes(t.toLowerCase()));
