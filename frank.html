@@ -387,6 +387,7 @@
     </div>
     <div class="filters">
       <div><label for="aCard">Card</label><select id="aCard"></select></div>
+      <div><label for="aMonth">Statement month</label><select id="aMonth"></select></div>
       <div><label for="aFrom">Statement from</label><input id="aFrom" type="date"></div>
       <div><label for="aTo">Statement date</label><input id="aTo" type="date"></div>
     </div>
@@ -1620,13 +1621,30 @@ function drawOutstanding(){
     :'<div class="todo ok"><h3>Everything has been sent to accounts</h3></div>';
   $('outstanding').innerHTML=html;
 }
+// Statements close on the 29th (the 28th in a short February). A statement month runs from the
+// day after the previous closing date to its own closing date, e.g. 30 Oct to 29 Nov.
+const STATEMENT_DAY=29;
+const isoDate=x=>`${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`;
+function closeOf(k){const[y,m]=k.split('-').map(Number);return isoDate(new Date(y,m-1,Math.min(STATEMENT_DAY,new Date(y,m,0).getDate())));}
+const periodOf=k=>({from:addDays(closeOf(shiftMonth(k,-1)),1),to:closeOf(k)});
+// The statement a purchase date falls in.
+const stmtMonthOf=d=>{const k=monthKey(d);return d>closeOf(k)?shiftMonth(k,1):k;};
+// The latest statement that has closed.
+const lastClosed=()=>{const t=todayISO(),k=monthKey(t);return t>=closeOf(k)?k:shiftMonth(k,-1);};
+function fillStmtMonths(){
+  const el=$('aMonth'),from=$('aFrom').value,to=$('aTo').value,last=lastClosed();
+  const keys=[];for(let n=-12;n<=1;n++)keys.push(shiftMonth(last,n));
+  const sel=keys.find(k=>{const p=periodOf(k);return p.from===from&&p.to===to;})||'';
+  el.innerHTML=(sel?'':'<option value="">Other dates</option>')+keys.reverse().map(k=>{const p=periodOf(k);return`<option value="${k}">${esc(monthLabel(k))} (${esc(fmtDate(p.from))} to ${esc(fmtDate(p.to))})</option>`;}).join('');
+  el.value=sel;
+}
+function setStmtMonth(k){const p=periodOf(k);$('aFrom').value=p.from;$('aTo').value=p.to;fillStmtMonths();}
 function openAccounts(card,month){
   $('aCard').value=card;
-  // The form lists purchases by purchase date, so cover the dates of the purchases filed under this month.
+  // Open on the statement of the latest purchase filed under this month, stretched back to its earliest one.
   const dates=ALL.filter(i=>i.fields.Status!==SENT&&(i.fields.Card||'Card not recorded')===card&&monthOf(i.fields)===month).map(i=>(i.fields.PurchaseDate||'').slice(0,10)).filter(Boolean).sort();
-  if(dates.length){const a=monthKey(dates[0]),b=monthKey(dates[dates.length-1]),[y,mo]=b.split('-').map(Number);
-    $('aFrom').value=`${a}-01`;$('aTo').value=`${b}-${String(new Date(y,mo,0).getDate()).padStart(2,'0')}`;go('accounts');drawAccounts();return;}
-  if(month){const[y,mo]=month.split('-').map(Number);const last=new Date(y,mo,0).getDate();$('aFrom').value=`${month}-01`;$('aTo').value=`${month}-${String(last).padStart(2,'0')}`;}
+  setStmtMonth(dates.length?stmtMonthOf(dates[dates.length-1]):month);
+  if(dates.length&&dates[0]<$('aFrom').value){$('aFrom').value=dates[0];fillStmtMonths();}
   go('accounts');drawAccounts();
 }
 // Add a receipt to a purchase that was logged without one.
@@ -1656,18 +1674,16 @@ function renderAccounts(){
   const el=$('aCard'),cur=el.value;
   el.innerHTML=cards.map(c=>`<option value="${esc(c)}">${esc(cardText(c))}</option>`).join('')+(ALL.some(i=>!i.fields.Card)?'<option value="">Card not recorded</option>':'');
   if([...el.options].some(o=>o.value===cur))el.value=cur;
-  if(!$('aTo').value){
-    // Default to last month: Amex statements close near month end.
-    const d=new Date();const y=d.getFullYear(),m=d.getMonth();const first=new Date(y,m-1,1),last=new Date(y,m,0);
-    const iso=x=>`${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`;
-    $('aFrom').value=iso(first);$('aTo').value=iso(last);
-  }
-  if(!accWired){['aCard','aFrom','aTo','aStatement'].forEach(id=>$(id).addEventListener('input',drawAccounts));accWired=true;}
+  // Default: the latest statement that has closed.
+  if(!$('aTo').value)setStmtMonth(lastClosed());
+  if(!accWired){['aCard','aFrom','aTo','aStatement'].forEach(id=>$(id).addEventListener('input',drawAccounts));
+    ['aFrom','aTo'].forEach(id=>$(id).addEventListener('change',fillStmtMonths));
+    $('aMonth').addEventListener('change',()=>{if($('aMonth').value){setStmtMonth($('aMonth').value);drawAccounts();}});accWired=true;}
   const open=JSON.parse(sessionStorage.getItem('frank.open')||'null');
   if(open){
     sessionStorage.removeItem('frank.open');
     if(![...el.options].some(o=>o.value===open.card))el.insertAdjacentHTML('beforeend',`<option value="${esc(open.card)}">${esc(cardText(open.card))}</option>`);
-    el.value=open.card;$('aFrom').value=open.from;$('aTo').value=open.to;$('aStatement').value=open.st;
+    el.value=open.card;$('aFrom').value=open.from;$('aTo').value=open.to;$('aStatement').value=open.st;fillStmtMonths();
     if(location.hash!=='#accounts')go('accounts');
   }
   drawAccounts();
@@ -1912,7 +1928,9 @@ function useStatement(st,fileName){
   const total=st.totalNewCharges||charges.reduce((t,l)=>t+Number(l.amount),0).toFixed(2);
   STATEMENT={card,date:st.statementDate||dates[dates.length-1],from:dates[0],total,lines:charges,fileName};
   renderAccounts();
-  $('aCard').value=card;$('aFrom').value=STATEMENT.from;$('aTo').value=STATEMENT.date;$('aStatement').value=total;
+  // From the day after the previous closing date, or the first charge if that is earlier.
+  const pf=periodOf(stmtMonthOf(STATEMENT.date)).from;if(STATEMENT.from>pf)STATEMENT.from=pf;
+  $('aCard').value=card;$('aFrom').value=STATEMENT.from;$('aTo').value=STATEMENT.date;$('aStatement').value=total;fillStmtMonths();
   drawAccounts();
   stmtNote(`<strong>Statement read: ${esc(card)}, ${esc(fmtDate(STATEMENT.date))}</strong>${charges.length} charges, total ${money(total)}.${st.skipped?` ${st.skipped} line${st.skipped===1?'':'s'} couldn't be read: check them against the PDF.`:''} The check is below.`,'ok');
 }

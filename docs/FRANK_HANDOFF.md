@@ -132,6 +132,7 @@ Azure is on a free trial: upgrade the subscription to pay-as-you-go before the t
 | `FINANCE_FOLDER` | `00. Marketing OS Files/Finance` |
 | `RECEIPT_READER_URL` | Address of `/api/read-receipt`; the statement reader's address is derived from it |
 | `MATCH_DAYS` | Days either side for matching (5) |
+| `STATEMENT_DAY` | Day the card statement closes (29); sets the default dates and the Statement month list |
 | `LOG_LIST_NAME`, `CARDS_LIST_NAME`, `OS_ACTIVITIES_LIST` | SharePoint lists |
 
 The business names the receipt reader can return are in `azure/photo-tagger/src/receipt.js` (`RECEIPT_BUSINESSES`); keep them in step with `BUSINESSES` (a test checks this).
