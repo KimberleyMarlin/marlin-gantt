@@ -9,7 +9,7 @@ Shared company credit card log for Marlin Hospitality. Page: `frank.html` (separ
 | The log (one row per purchase) | SharePoint list **Frank Finance Log** on the Marlin site. Found by name; created from the page on first use. |
 | Receipts and invoices | **Marketing Documents** library, folder `00. OS/Finance/Receipts/<yyyy-mm>/`. File name: `<date> <venue> <supplier> <amount>`. This library opens in the OneDrive app. |
 
-Columns: Supplier (Title), Cardholder, Logged by, Venue, Purchase date, Total paid, GST, Category, Purpose, Receipt (link), Receipt file ID, Receipt file name, Status, Statement period. Venue and Category are plain text so the choices can change in `frank.html` without changing SharePoint.
+Columns: Supplier (Title), Card used (e.g. "Amex ending 1006", last 4 digits only), Cardholder position, Invoice number, Cardholder, Logged by, Venue, Purchase date, Total paid, GST, Category, Purpose, Receipt (link), Receipt file ID, Receipt file name, Status, Statement period. Venue and Category are plain text so the choices can change in `frank.html` without changing SharePoint.
 
 ## One-time setup
 
@@ -25,7 +25,7 @@ Columns: Supplier (Title), Cardholder, Logged by, Venue, Purchase date, Total pa
 2. Shared log view with totals by venue and category — **done** (Shared log tab, `frank.html#log`)
 3. Auto-read receipts
 4. Statement upload and reconciliation
-5. Export for Sarah
+5. Export for Sarah — **done** (For accounts tab, `frank.html#accounts`): fills in accounts' Amex reconciliation form for a card and statement period. Copy rows for Excel, Download CSV, Download Excel form (same layout and cells as the form), Mark as sent to accounts
 6. Marketing categories to the marketing hub SharePoint List
 7. Reminders
 
@@ -34,3 +34,11 @@ Columns: Supplier (Title), Cardholder, Logged by, Venue, Purchase date, Total pa
 category list · Sarah's export columns · statement frequency, bank, number of cards · who can edit after submitting · whether finance data should sit on the Marlin marketing site or a separate finance site.
 
 Venues: The Left Bank, Whitfords Brewing Co, The Ravenswood, Hotel Darwin, Hospitality Management Enterprises (HME), Mustang Bar.
+
+Business names follow the Business list on accounts' reconciliation form (Marlin Group, Hospitality Mgt, NBC, WBC, Beerland Brewing, Beerland Venues, Leftbank Bar and Cafe, Ravenswood Hotel, Mustang Bar, Universal Bar, Hotel Darwin, Gunapin Ridge, Bombax, Other). Entries saved under the earlier names are read as these names (`VENUE_ALIASES` in `frank.html`).
+
+## Outstanding
+
+The Shared log tab lists purchases saved with "I'll add the receipt later" (each with an Add receipt button) and, per card and month, purchases not yet marked as sent to accounts.
+
+Columns added after the list was first created are added automatically the next time someone with permission to change the list opens Frank.

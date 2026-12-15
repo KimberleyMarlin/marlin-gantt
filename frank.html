@@ -9,7 +9,8 @@
 <title>Frank Finance</title>
 <link rel="stylesheet" href="design-system/tokens.css">
 <!--
-  Frank Finance, step 1: log a card purchase from a phone or computer.
+  Frank Finance: log card purchases from a phone or computer, see the shared log and what is
+  outstanding, and fill in accounts' card reconciliation form (copy, CSV or Excel).
   - Sign-in: the same Microsoft 365 app registration as Marlin OS (index.html). This page's own
     address must be added as a redirect URI on that registration (see docs/FRANK_FINANCE.md).
   - The log: SharePoint list "Frank Finance Log" on the Marlin site (found by name, created on first use).
@@ -70,8 +71,9 @@
   .hidden{display:none!important}
   .center{text-align:center}
   body.wide main{max-width:1200px}
-  .tabs{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--accent);border-radius:var(--radius-sm);margin:0 0 var(--space-6);max-width:560px}
-  .tabs button{border:none;border-radius:0;background:var(--surface);color:var(--ink-brand);padding:14px 8px}
+  .tabs{display:grid;grid-template-columns:1fr 1fr 1fr;border:1px solid var(--accent);border-radius:var(--radius-sm);margin:0 0 var(--space-6);max-width:560px}
+  .tabs button{border:none;border-radius:0;background:var(--surface);color:var(--ink-brand);padding:14px 4px;font-size:12px;line-height:1.2}
+  .tabs button+button{border-left:1px solid var(--accent)}
   .tabs button.on{background:var(--accent);color:var(--on-accent)}
   .filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:var(--space-3);margin-bottom:var(--space-4)}
   .filters select,.filters input{padding:10px;font-size:15px}
@@ -100,6 +102,23 @@
   .sheet tfoot td{font-weight:800;color:var(--ink-brand);border-top:2px solid var(--line-strong);background:var(--surface)!important}
   .flag{color:var(--attention);font-weight:700}
   .empty{padding:var(--space-6);text-align:center;color:var(--ink-muted)}
+  .todo{border:1px solid var(--line);border-left:4px solid var(--attention);border-radius:var(--radius-sm);padding:var(--space-3) var(--space-4);margin-bottom:var(--space-3)}
+  .todo.ok{border-left-color:var(--positive)}
+  .todo h3{font:700 17px/1.25 var(--font-sans);color:var(--ink-brand);margin:0 0 var(--space-2)}
+  .todo .item{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-2);padding:8px 0;border-top:1px solid var(--line);font-size:14px}
+  .todo .item .what{flex:1;min-width:200px}
+  .todo .item .what b{color:var(--ink-brand)}
+  .small{padding:8px 12px;font-size:12px}
+  .formhead{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:var(--space-3);margin-bottom:var(--space-4)}
+  .formhead div{background:var(--surface-alt);padding:var(--space-3);border-radius:var(--radius-sm)}
+  .formhead .v{font-weight:700;color:var(--ink-brand);margin-top:4px}
+  .recon{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:var(--space-3);margin:var(--space-4) 0}
+  .recon .box{background:var(--surface-alt);padding:var(--space-3);border-radius:var(--radius-sm)}
+  .recon .v{font:800 22px/1.1 var(--font-sans);color:var(--ink-brand);font-variant-numeric:tabular-nums;margin-top:6px}
+  .recon .v.att{color:var(--attention)}
+  .recon .v.pos{color:var(--positive)}
+  .actions{display:flex;flex-wrap:wrap;gap:var(--space-2);margin:var(--space-4) 0}
+  .sheet td.no{color:var(--attention);font-weight:700}
   .demo{background:var(--gold-100);color:var(--ink-brand);font:800 12px/1.2 var(--font-sans);letter-spacing:.04em;text-transform:uppercase;text-align:center;padding:6px}
 </style>
 </head>
@@ -117,6 +136,7 @@
   <nav class="tabs hidden" id="tabs">
     <button type="button" id="tabLog" class="on" onclick="go('')">Log a purchase</button>
     <button type="button" id="tabSheet" onclick="go('log')">Shared log</button>
+    <button type="button" id="tabAcc" onclick="go('accounts')">For accounts</button>
   </nav>
 
   <!-- Signed out -->
@@ -158,6 +178,8 @@
       </div>
       <input type="file" id="camera" accept="image/*" capture="environment" class="hidden">
       <input type="file" id="picker" accept="image/*,application/pdf,.pdf,.heic,.heif" class="hidden">
+      <label class="check"><input type="checkbox" id="later"> I'll add the receipt later</label>
+      <div class="hint hidden" id="laterHint">It will show as outstanding until the receipt is added from the Shared log.</div>
     </div>
 
     <div class="field">
@@ -167,8 +189,24 @@
     </div>
 
     <div class="field">
-      <label for="venue">Venue <span class="req">*</span></label>
+      <label for="position">Cardholder's position <span class="req">*</span></label>
+      <input id="position" placeholder="e.g. Marketing Manager">
+    </div>
+
+    <div class="field">
+      <label for="card">Card used <span class="req">*</span></label>
+      <select id="card"></select>
+      <div class="row hidden" id="newCard" style="margin-top:8px">
+        <select id="cardType" aria-label="Card type"><option>Amex</option><option>Visa</option><option>Mastercard</option></select>
+        <input id="cardLast4" inputmode="numeric" maxlength="4" placeholder="Last 4 digits" aria-label="Last 4 digits">
+      </div>
+      <div class="hint">Only the last 4 digits are stored.</div>
+    </div>
+
+    <div class="field">
+      <label for="venue">Business <span class="req">*</span></label>
       <select id="venue"></select>
+      <input id="venueOther" class="hidden" style="margin-top:8px" placeholder="Which business?" aria-label="Other business">
     </div>
 
     <div class="row">
@@ -204,6 +242,11 @@
       <textarea id="purpose" placeholder="What it was for, e.g. Facebook ads for the NYE event"></textarea>
     </div>
 
+    <div class="field">
+      <label for="invoice">Invoice number</label>
+      <input id="invoice" placeholder="Optional, e.g. FBADS-248-106717337">
+    </div>
+
     <div id="formMsg"></div>
     <button type="submit" class="primary" id="saveBtn">Save purchase</button>
   </form>
@@ -228,20 +271,48 @@
       <span id="loadedAt"></span>
       <a id="spLink" class="hidden" target="_blank" rel="noopener">Open in SharePoint</a>
     </div>
+    <h2 style="margin-top:0">Outstanding</h2>
+    <div id="outstanding"></div>
+    <input type="file" id="laterPicker" accept="image/*,application/pdf,.pdf,.heic,.heif" class="hidden">
+    <h2>All purchases</h2>
     <div class="filters">
       <div><label for="fMonth">Month</label><select id="fMonth"></select></div>
-      <div><label for="fVenue">Venue</label><select id="fVenue"></select></div>
+      <div><label for="fVenue">Business</label><select id="fVenue"></select></div>
       <div><label for="fCategory">Category</label><select id="fCategory"></select></div>
       <div><label for="fCardholder">Cardholder</label><select id="fCardholder"></select></div>
       <div><label for="fSearch">Search</label><input id="fSearch" type="search" placeholder="Supplier or purpose"></div>
     </div>
     <div class="kpis" id="kpis"></div>
     <div class="splits">
-      <div class="split"><h3>By venue</h3><div id="byVenue"></div></div>
+      <div class="split"><h3>By business</h3><div id="byVenue"></div></div>
       <div class="split"><h3>By category</h3><div id="byCategory"></div><p class="hint">Green bars are the marketing categories that will feed the marketing hub.</p></div>
     </div>
-    <h2>Purchases</h2>
+    <h3 style="font:700 17px/1.25 var(--font-sans);color:var(--ink-brand)">Purchases</h3>
     <div class="scroll"><table class="sheet" id="sheet"></table></div>
+  </div>
+
+  <!-- For accounts: Sarah's Amex reconciliation form -->
+  <div id="accTab" class="hidden">
+    <div class="filters">
+      <div><label for="aCard">Card</label><select id="aCard"></select></div>
+      <div><label for="aFrom">Statement from</label><input id="aFrom" type="date"></div>
+      <div><label for="aTo">Statement date</label><input id="aTo" type="date"></div>
+    </div>
+    <div class="formhead" id="aHead"></div>
+    <div class="scroll"><table class="sheet" id="aSheet"></table></div>
+    <div class="recon">
+      <div class="box"><label for="aStatement">Total statement amount</label><div class="money"><span>$</span><input id="aStatement" inputmode="decimal" placeholder="From the card statement"></div></div>
+      <div class="box"><div class="label">Total transactions</div><div class="v" id="aTotal">$0.00</div></div>
+      <div class="box"><div class="label">Balance</div><div class="v" id="aBalance">–</div><div class="hint" id="aBalanceNote">Enter the statement amount to check it.</div></div>
+    </div>
+    <div class="actions">
+      <button type="button" class="secondary" onclick="copyRows()">Copy rows for Excel</button>
+      <button type="button" class="secondary" onclick="downloadCsv()">Download CSV</button>
+      <button type="button" class="secondary" onclick="downloadXlsx()">Download Excel form</button>
+      <button type="button" class="secondary" onclick="markSent()">Mark as sent to accounts</button>
+    </div>
+    <div id="accMsg"></div>
+    <p class="hint">Copy rows gives just the purchase lines, in the form's column order: paste them into the first purchase row of the reconciliation form. Download Excel form gives the whole form, filled in.</p>
   </div>
 </main>
 
@@ -259,8 +330,19 @@ const FINANCE_FOLDER='00. OS/Finance';
 const RECEIPTS_FOLDER=FINANCE_FOLDER+'/Receipts';
 const GRAPH='https://graph.microsoft.com/v1.0';
 
-// Venues and categories are stored as plain text, so this list can change without touching SharePoint.
-const VENUES=['The Left Bank','Whitfords Brewing Co','The Ravenswood','Hotel Darwin','Hospitality Management Enterprises','Mustang Bar'];
+// Businesses match the "Business" list on accounts' Amex reconciliation form, so the export needs
+// no translating. Labels add the everyday venue name where it differs. Stored as plain text.
+const BUSINESSES=[
+  ['Marlin Group'],['Hospitality Mgt','Hospitality Mgt (Hospitality Management Enterprises)'],['NBC'],
+  ['WBC','WBC (Whitfords Brewing Co)'],['Beerland Brewing'],['Beerland Venues'],
+  ['Leftbank Bar and Cafe','Leftbank Bar and Cafe (The Left Bank)'],['Ravenswood Hotel'],['Mustang Bar'],
+  ['Universal Bar'],['Hotel Darwin'],['Gunapin Ridge'],['Bombax'],['Other','Other (type the name)'],
+];
+const VENUES=BUSINESSES.map(b=>b[0]);
+// Names used before the form's list was adopted (December 2026), read as the form's names.
+const VENUE_ALIASES={'The Left Bank':'Leftbank Bar and Cafe','Whitfords Brewing Co':'WBC','The Ravenswood':'Ravenswood Hotel','Hospitality Management Enterprises':'Hospitality Mgt','HME':'Hospitality Mgt'};
+const venueOf=f=>VENUE_ALIASES[f.Venue]||f.Venue||'';
+const SENT='Sent to accounts';
 // The first three feed the marketing hub (a later step). The rest are a starting list to confirm.
 const MARKETING_CATEGORIES=['Marketing & Advertising','Entertainment','Subscriptions & Software'];
 const CATEGORIES=[...MARKETING_CATEGORIES,'Food & Beverage','Repairs & Maintenance','Cleaning & Supplies','Equipment','Travel & Accommodation','Staff & Training','Office & Admin','Other'];
@@ -280,21 +362,25 @@ const LOG_COLUMNS=[
   {name:'ReceiptName',displayName:'Receipt file name',text:{}},
   {name:'Status',text:{}},
   {name:'StatementPeriod',displayName:'Statement period',text:{}},
+  {name:'Card',displayName:'Card used',text:{}},
+  {name:'CardholderPosition',displayName:'Cardholder position',text:{}},
+  {name:'InvoiceNumber',displayName:'Invoice number',text:{}},
 ];
 
 const DEMO=new URLSearchParams(location.search).has('demo');
-let msalApp=null,account=null,listId=null,listWebUrl='',ALL=[],loadedAt=null,driveId=null,file=null,gstTouched=false,demoEntries=[];
+let msalApp=null,account=null,listId=null,listWebUrl='',ALL=[],laterItem=null,loadedAt=null,driveId=null,file=null,gstTouched=false,demoEntries=[];
 
 function demoSeed(){
   const rows=[
-    ['2026-12-12','Preview User','The Left Bank','Meta Platforms','Marketing & Advertising','Facebook ads for NYE',440,40,1],
-    ['2026-12-10','Sam Taylor','Whitfords Brewing Co','Bunnings Warehouse','Repairs & Maintenance','Tap fittings for the bar',86.5,7.86,1],
-    ['2026-12-08','Preview User','Hotel Darwin','Canva','Subscriptions & Software','Canva Teams monthly',59.99,5.45,1],
-    ['2026-12-05','Alex Nguyen','Mustang Bar','Live Music Co','Entertainment','DJ for Friday night',800,72.73,0],
-    ['2026-11-28','Sam Taylor','The Ravenswood','Costco','Food & Beverage','Garnish and mixers',212.4,0,1],
-    ['2026-11-20','Alex Nguyen','Hospitality Management Enterprises','Qantas','Travel & Accommodation','Flights for supplier visit',389,35.36,1],
+    ['2026-12-12','Preview User','Marketing Manager','Amex ending 1006','Leftbank Bar and Cafe','Meta Platforms','Marketing & Advertising','Facebook ads for NYE','FBADS-100-1',440,40,1,''],
+    ['2026-12-10','Sam Taylor','Venue Manager','Amex ending 2041','WBC','Bunnings Warehouse','Repairs & Maintenance','Tap fittings for the bar','',86.5,7.86,1,''],
+    ['2026-12-08','Preview User','Marketing Manager','Amex ending 1006','Hotel Darwin','Canva','Subscriptions & Software','Canva Teams monthly','',59.99,5.45,1,''],
+    ['2026-12-05','Alex Nguyen','Venue Manager','Amex ending 3310','Mustang Bar','Live Music Co','Entertainment','DJ for Friday night','',800,72.73,0,''],
+    ['2026-11-24','Preview User','Marketing Manager','Amex ending 1006','Hotel Darwin','Meta Platforms','Marketing & Advertising','Facebook/Instagram ads, Hotel Darwin','FBADS-248-2',64.99,5.91,1,'Amex ending 1006 statement 29 Nov 2026'],
+    ['2026-11-13','Preview User','Marketing Manager','Amex ending 1006','Ravenswood Hotel','Meta Platforms','Marketing & Advertising','Facebook/Instagram ads, Ravenswood','FBADS-741-3',85,0,1,'Amex ending 1006 statement 29 Nov 2026'],
+    ['2026-11-20','Alex Nguyen','Venue Manager','Amex ending 3310','Hospitality Mgt','Qantas','Travel & Accommodation','Flights for supplier visit','',389,35.36,1,''],
   ];
-  return rows.map(([d,h,v,s,c,p,a,g,r],n)=>({createdDateTime:`${d}T0${n}:00:00Z`,fields:{PurchaseDate:d,Cardholder:h,LoggedBy:h==='Preview User'?'preview@marlingroup.com.au':'',Venue:v,Title:s,Category:c,Purpose:p,Amount:a,GST:g,ReceiptLink:r?'#':'',ReceiptName:r?'receipt.jpg':'',Status:'Logged'}}));
+  return rows.map(([d,h,pos,card,v,s,c,p,inv,a,g,r,sent],n)=>({id:'demo'+n,createdDateTime:`${d}T0${n}:00:00Z`,fields:{PurchaseDate:d,Cardholder:h,CardholderPosition:pos,Card:card,LoggedBy:h==='Preview User'?'preview@marlingroup.com.au':'',Venue:v,Title:s,Category:c,Purpose:p,InvoiceNumber:inv,Amount:a,GST:g,ReceiptLink:r?'#':'',ReceiptName:r?'receipt.jpg':'',Status:sent?SENT:'Logged',StatementPeriod:sent}}));
 }
 
 // ═══ Helpers ═══
@@ -357,6 +443,7 @@ async function findLog(){
     status('');
     if(!found){show('setup');return;}
     listId=found.id;
+    await ensureColumns();
     ready();
   }catch(e){
     if(e.message==='Redirecting to sign in')return;
@@ -373,6 +460,18 @@ async function findReceiptsDrive(){
   try{await graph(`/drives/${d.id}/root:/${FINANCE_FOLDER.split('/').map(encodeURIComponent).join('/')}?$select=id`);}
   catch(e){if(e.status===404)console.warn(`Folder ${FINANCE_FOLDER} not found in ${RECEIPTS_LIBRARY}; it will be created on first upload.`);else throw e;}
   return d.id;
+}
+// Lists made by an earlier version of Frank get any newer columns added here.
+async function ensureColumns(){
+  try{
+    const cols=await graph(`/sites/${SP_SITE}/lists/${listId}/columns?$select=name&$top=200`);
+    const have=new Set(cols.value.map(c=>c.name));
+    for(const col of LOG_COLUMNS.filter(c=>!have.has(c.name)))
+      await graph(`/sites/${SP_SITE}/lists/${listId}/columns`,{method:'POST',body:JSON.stringify(col)});
+  }catch(e){
+    console.warn('Columns:',e);
+    status('<strong>Frank needs updating in SharePoint</strong>New columns (card used, position, invoice number) could not be added to the Frank Finance Log list with your account. Ask Kimberley to open Frank once so they are added.','err');
+  }
 }
 async function setUpLog(){
   $('setupBtn').disabled=true;$('setupBtn').textContent='Creating…';
@@ -402,18 +501,33 @@ function ready(){
 
 // ═══ Form ═══
 function fillChoices(){
-  $('venue').innerHTML='<option value="">Choose a venue</option>'+VENUES.map(v=>`<option>${esc(v)}</option>`).join('');
+  $('venue').innerHTML='<option value="">Choose a business</option>'+BUSINESSES.map(([v,l])=>`<option value="${esc(v)}">${esc(l||v)}</option>`).join('');
+  $('venue').addEventListener('change',()=>{show('venueOther',$('venue').value==='Other');});
+  $('card').addEventListener('change',()=>{show('newCard',$('card').value==='__new');});
+  $('later').addEventListener('change',()=>{show('laterHint',$('later').checked);if($('later').checked)$('drop').classList.remove('bad');});
   $('category').innerHTML='<option value="">Choose a category</option>'+CATEGORIES.map(c=>`<option>${esc(c)}</option>`).join('');
   $('amount').addEventListener('input',()=>{if(!gstTouched&&!$('noGst').checked)autoGst();});
   $('gst').addEventListener('input',()=>{gstTouched=true;});
   $('noGst').addEventListener('change',()=>{const no=$('noGst').checked;$('gst').disabled=no;if(no)$('gst').value='0.00';else{gstTouched=false;autoGst();}});
+}
+function knownCards(){
+  const saved=JSON.parse(localStorage.getItem('frank.cards')||'[]');
+  return [...new Set([...saved,...ALL.map(i=>i.fields.Card).filter(Boolean)])].sort();
+}
+function fillCards(){
+  const el=$('card'),cur=el.value||localStorage.getItem('frank.card')||'',cards=knownCards();
+  el.innerHTML=(cards.length?'<option value="">Choose a card</option>':'')+cards.map(c=>`<option>${esc(c)}</option>`).join('')+'<option value="__new">Add a card…</option>';
+  el.value=cards.includes(cur)?cur:(cards.length?'':'__new');
 }
 function autoGst(){const a=parseMoney($('amount').value);$('gst').value=isNaN(a)||!$('amount').value?'':(Math.round(a/11*100)/100).toFixed(2);}
 function newEntry(){
   $('form').reset();
   clearFile();
   gstTouched=false;$('gst').disabled=false;
-  $('cardholder').value=account?.name||'';
+  $('cardholder').value=localStorage.getItem('frank.cardholder')||account?.name||'';
+  $('position').value=localStorage.getItem('frank.position')||'';
+  fillCards();show('newCard',$('card').value==='__new');
+  show('venueOther',false);show('laterHint',false);
   $('date').value=todayISO();
   const lastVenue=localStorage.getItem('frank.venue');if(lastVenue&&VENUES.includes(lastVenue))$('venue').value=lastVenue;
   formMsg('');
@@ -432,6 +546,7 @@ function wireUpload(){
   window.addEventListener('drop',e=>e.preventDefault());
   $('camera').addEventListener('change',e=>{if(e.target.files[0])takeFile(e.target.files[0]);e.target.value='';});
   $('picker').addEventListener('change',e=>{if(e.target.files[0])takeFile(e.target.files[0]);e.target.value='';});
+  $('laterPicker').addEventListener('change',e=>{if(e.target.files[0])attachLater(e.target.files[0]);e.target.value='';});
 }
 function isPdf(f){return f.type==='application/pdf'||/\.pdf$/i.test(f.name);}
 function isImage(f){return f.type.startsWith('image/')||/\.(jpe?g|png|heic|heif|webp)$/i.test(f.name);}
@@ -467,7 +582,11 @@ async function shrinkImage(f){
 function readForm(){
   const v={
     cardholder:$('cardholder').value.trim(),
-    venue:$('venue').value,
+    venue:$('venue').value==='Other'&&$('venueOther').value.trim()?'Other - '+$('venueOther').value.trim():$('venue').value,
+    position:$('position').value.trim(),
+    card:$('card').value==='__new'?(/^\d{4}$/.test($('cardLast4').value.trim())?`${$('cardType').value} ending ${$('cardLast4').value.trim()}`:''):$('card').value,
+    invoice:$('invoice').value.trim(),
+    later:$('later').checked,
     date:$('date').value,
     supplier:$('supplier').value.trim(),
     amount:parseMoney($('amount').value),
@@ -476,9 +595,11 @@ function readForm(){
     purpose:$('purpose').value.trim(),
   };
   const missing=[];
-  if(!file)missing.push('receipt');
+  if(!file&&!v.later)missing.push('receipt (or tick "I\'ll add the receipt later")');
   if(!v.cardholder)missing.push('cardholder');
-  if(!v.venue)missing.push('venue');
+  if(!v.position)missing.push('position');
+  if(!v.card)missing.push($('card').value==='__new'?'card type and last 4 digits':'card used');
+  if(!v.venue||v.venue==='Other')missing.push('business');
   if(!v.date)missing.push('date');
   if(!v.supplier)missing.push('supplier');
   if(!$('amount').value||isNaN(v.amount)||v.amount<=0)missing.push('total paid');
@@ -490,26 +611,30 @@ function readForm(){
 async function save(){
   const{v,missing}=readForm();
   if(missing.length){
-    if(!file)$('drop').classList.add('bad');
+    if(!file&&!v.later)$('drop').classList.add('bad');
     formMsg(`<strong>A few things are missing</strong>Please add: ${esc(missing.join(', '))}.`);
     return;
   }
   if(v.gst>v.amount){formMsg('GST can\'t be more than the total paid.');return;}
+  const dup=ALL.find(i=>{const f=i.fields;return (f.PurchaseDate||'').slice(0,10)===v.date&&Math.abs((Number(f.Amount)||0)-v.amount)<0.005&&(f.Title||'').trim().toLowerCase()===v.supplier.toLowerCase();});
+  if(dup&&!confirm(`${v.supplier}, ${money(v.amount)} on ${fmtDate(v.date)} is already in the log (logged by ${dup.fields.Cardholder||'someone'}). Save it again anyway?`))return;
   formMsg('');
-  $('saveBtn').disabled=true;$('saveBtn').textContent='Uploading receipt…';
+  $('saveBtn').disabled=true;$('saveBtn').textContent=file?'Uploading receipt…':'Saving…';
   try{
-    let receipt={webUrl:'#',id:'',name:file.name};
-    if(!DEMO)receipt=await uploadReceipt(v);
+    let receipt={webUrl:'',id:'',name:''};
+    if(file)receipt=DEMO?{webUrl:'#',id:'',name:file.name}:await uploadReceipt(v,file);
     $('saveBtn').textContent='Saving…';
     const fields={
-      Title:v.supplier,Cardholder:v.cardholder,LoggedBy:account.username,Venue:v.venue,
+      Title:v.supplier,Cardholder:v.cardholder,CardholderPosition:v.position,Card:v.card,InvoiceNumber:v.invoice,LoggedBy:account.username,Venue:v.venue,
       PurchaseDate:v.date,Amount:v.amount,GST:v.gst,Category:v.category,Purpose:v.purpose,
       ReceiptLink:receipt.webUrl,ReceiptFileId:receipt.id,ReceiptName:receipt.name,Status:'Logged',
     };
-    if(DEMO)demoEntries.unshift({fields:{...fields},createdDateTime:new Date().toISOString()});
+    if(DEMO)demoEntries.unshift({id:'demo'+Date.now(),fields:{...fields},createdDateTime:new Date().toISOString()});
     else await graph(`/sites/${SP_SITE}/lists/${listId}/items`,{method:'POST',body:JSON.stringify({fields})});
     localStorage.setItem('frank.venue',v.venue);
-    $('savedText').textContent=`${v.supplier}, ${money(v.amount)} for ${v.venue} on ${fmtDate(v.date)}. The receipt is in 00. OS > Finance > Receipts.`;
+    localStorage.setItem('frank.cardholder',v.cardholder);localStorage.setItem('frank.position',v.position);localStorage.setItem('frank.card',v.card);
+    localStorage.setItem('frank.cards',JSON.stringify([...new Set([...JSON.parse(localStorage.getItem('frank.cards')||'[]'),v.card])]));
+    $('savedText').textContent=`${v.supplier}, ${money(v.amount)} for ${v.venue} on ${fmtDate(v.date)}. `+(file?'The receipt is in 00. OS > Finance > Receipts.':'The receipt is marked as outstanding: add it from the Shared log when you have it.');
     show('form',false);show('saved');
     window.scrollTo({top:0,behavior:'smooth'});
     loadAll();
@@ -521,7 +646,7 @@ async function save(){
 }
 // Receipts go to Marketing Documents/00. OS/Finance/Receipts/<yyyy-mm>/<date> <venue> <supplier> <amount>.<ext>.
 // Graph creates any missing folders on upload. Files over 4 MB use an upload session.
-async function uploadReceipt(v){
+async function uploadReceipt(v,file){
   const ext=(file.name.match(/\.([a-z0-9]+)$/i)?.[1]||(isPdf(file)?'pdf':'jpg')).toLowerCase();
   const clean=s=>s.replace(/[\\/:*?"<>|#%&{}~]+/g,' ').replace(/\s+/g,' ').trim().slice(0,60);
   const name=`${v.date} ${clean(v.venue)} ${clean(v.supplier)} ${v.amount.toFixed(2)}.${ext}`;
@@ -561,6 +686,8 @@ async function loadAll(){
   }
   renderRecent();
   renderSheet();
+  renderAccounts();
+  if(!$('form').classList.contains('hidden'))fillCards();
 }
 
 // ═══ Recent entries (this person's last 10) ═══
@@ -570,20 +697,20 @@ function renderRecent(){
   show('recent',mine.length>0);
   $('entries').innerHTML=mine.map(i=>{const f=i.fields;return`<div class="entry">
     <div class="sup">${esc(f.Title)}</div><div class="amt">${money(f.Amount)}</div>
-    <div class="meta">${esc(fmtDate(f.PurchaseDate))} · ${esc(f.Venue)} · ${esc(f.Category)}</div>
-    <div>${hasReceipt(f)?`<a href="${esc(f.ReceiptLink)}" target="_blank" rel="noopener">Receipt</a>`:''}</div>
+    <div class="meta">${esc(fmtDate(f.PurchaseDate))} · ${esc(venueOf(f))} · ${esc(f.Category)}</div>
+    <div>${hasReceipt(f)?(f.ReceiptLink==='#'?'':`<a href="${esc(f.ReceiptLink)}" target="_blank" rel="noopener">Receipt</a>`):'<span class="flag">Receipt to add</span>'}</div>
   </div>`;}).join('');
 }
 
 // ═══ Tabs ═══
 function go(tab){location.hash=tab;}
 function route(){
-  const sheet=location.hash==='#log';
-  show('logTab',!sheet);show('sheetTab',sheet);
-  $('tabLog').classList.toggle('on',!sheet);$('tabSheet').classList.toggle('on',sheet);
-  document.body.classList.toggle('wide',sheet);
-  $('lead').textContent=sheet?'Every purchase logged by every cardholder.':'Log a company card purchase and its receipt.';
-  if(sheet)status('');
+  const tab=location.hash==='#log'?'sheet':location.hash==='#accounts'?'acc':'log';
+  show('logTab',tab==='log');show('sheetTab',tab==='sheet');show('accTab',tab==='acc');
+  $('tabLog').classList.toggle('on',tab==='log');$('tabSheet').classList.toggle('on',tab==='sheet');$('tabAcc').classList.toggle('on',tab==='acc');
+  document.body.classList.toggle('wide',tab!=='log');
+  $('lead').textContent={log:'Log a company card purchase and its receipt.',sheet:'Every purchase logged by every cardholder, and what is still outstanding.',acc:'The card reconciliation form for accounts, filled in from the log.'}[tab];
+  if(tab!=='log')status('');
 }
 window.addEventListener('hashchange',()=>{if(listId||DEMO)route();});
 
@@ -600,18 +727,19 @@ let filtersWired=false;
 function renderSheet(){
   const uniq=key=>[...new Set(ALL.map(i=>i.fields[key]).filter(Boolean))];
   setOptions('fMonth','All months',[...new Set(ALL.map(i=>monthKey(i.fields.PurchaseDate)).filter(Boolean))].sort().reverse(),monthLabel);
-  setOptions('fVenue','All venues',[...new Set([...VENUES,...uniq('Venue')])]);
+  setOptions('fVenue','All businesses',[...new Set([...VENUES.filter(v=>v!=='Other'),...ALL.map(i=>venueOf(i.fields)).filter(Boolean)])]);
   setOptions('fCategory','All categories',[...new Set([...CATEGORIES,...uniq('Category')])]);
   setOptions('fCardholder','All cardholders',uniq('Cardholder').sort());
   if(!filtersWired){['fMonth','fVenue','fCategory','fCardholder','fSearch'].forEach(id=>$(id).addEventListener('input',drawSheet));filtersWired=true;}
   $('loadedAt').textContent=loadedAt?`Updated ${loadedAt.toLocaleTimeString('en-AU',{hour:'numeric',minute:'2-digit'})}`:'';
   if(listWebUrl){$('spLink').href=listWebUrl;show('spLink');}
   drawSheet();
+  drawOutstanding();
 }
 function drawSheet(){
   const m=$('fMonth').value,v=$('fVenue').value,c=$('fCategory').value,h=$('fCardholder').value,q=$('fSearch').value.trim().toLowerCase();
   const rows=ALL.map(i=>i.fields).filter(f=>
-    (!m||monthKey(f.PurchaseDate)===m)&&(!v||f.Venue===v)&&(!c||f.Category===c)&&(!h||f.Cardholder===h)&&
+    (!m||monthKey(f.PurchaseDate)===m)&&(!v||venueOf(f)===v)&&(!c||f.Category===c)&&(!h||f.Cardholder===h)&&
     (!q||`${f.Title} ${f.Purpose}`.toLowerCase().includes(q)));
   const sum=(list,k)=>list.reduce((t,f)=>t+(Number(f[k])||0),0);
   const total=sum(rows,'Amount'),gst=sum(rows,'GST'),missing=rows.filter(f=>!hasReceipt(f)).length;
@@ -621,20 +749,194 @@ function drawSheet(){
     <div class="kpi"><div class="label">Purchases</div><div class="v">${rows.length}</div></div>
     <div class="kpi${missing?' att':''}"><div class="label">No receipt</div><div class="v">${missing}</div></div>`;
   const split=(key,mark)=>{
-    const g={};rows.forEach(f=>{const k=f[key]||'Not set';g[k]=(g[k]||0)+(Number(f.Amount)||0);});
+    const g={};rows.forEach(f=>{const k=(key==='Venue'?venueOf(f):f[key])||'Not set';g[k]=(g[k]||0)+(Number(f.Amount)||0);});
     const list=Object.entries(g).sort((a,b)=>b[1]-a[1]);const max=Math.max(...list.map(x=>x[1]),1);
     return list.length?list.map(([k,n])=>`<div class="srow"><span>${esc(k)}</span><span class="n">${money(n)}</span><div class="track"><div class="fill${mark&&mark(k)?' mkt':''}" style="width:${(n/max*100).toFixed(1)}%"></div></div></div>`).join(''):'<div class="hint">Nothing for these filters.</div>';
   };
   $('byVenue').innerHTML=split('Venue');
   $('byCategory').innerHTML=split('Category',k=>MARKETING_CATEGORIES.includes(k));
   if(!rows.length){$('sheet').innerHTML=`<tbody><tr><td class="empty">${ALL.length?'No purchases match these filters.':'No purchases logged yet.'}</td></tr></tbody>`;return;}
-  $('sheet').innerHTML=`<thead><tr><th>Date</th><th>Cardholder</th><th>Venue</th><th>Supplier</th><th>Category</th><th>Purpose</th><th class="num">Total paid</th><th class="num">GST</th><th>Receipt</th><th>Status</th></tr></thead>
+  $('sheet').innerHTML=`<thead><tr><th>Date</th><th>Cardholder</th><th>Business</th><th>Supplier</th><th>Category</th><th>Purpose</th><th class="num">Total paid</th><th class="num">GST</th><th>Receipt</th><th>Status</th></tr></thead>
   <tbody>${rows.map(f=>`<tr>
-    <td class="nowrap">${esc(fmtDate(f.PurchaseDate))}</td><td>${esc(f.Cardholder)}</td><td>${esc(f.Venue)}</td><td>${esc(f.Title)}</td>
-    <td>${esc(f.Category)}</td><td>${esc(f.Purpose)}</td><td class="num">${money(f.Amount)}</td><td class="num">${money(f.GST)}</td>
+    <td class="nowrap">${esc(fmtDate(f.PurchaseDate))}</td><td>${esc(f.Cardholder)}<div class="hint">${esc(f.Card||'')}</div></td><td>${esc(venueOf(f))}</td><td>${esc(f.Title)}</td>
+    <td>${esc(f.Category)}</td><td>${esc(f.Purpose)}${f.InvoiceNumber?`<div class="hint">Invoice ${esc(f.InvoiceNumber)}</div>`:''}</td><td class="num">${money(f.Amount)}</td><td class="num">${money(f.GST)}</td>
     <td>${hasReceipt(f)?(f.ReceiptLink==='#'?'Attached':`<a href="${esc(f.ReceiptLink)}" target="_blank" rel="noopener">View</a>`):'<span class="flag">Missing</span>'}</td>
     <td>${esc(f.Status||'Logged')}</td></tr>`).join('')}</tbody>
   <tfoot><tr><td colspan="6">${rows.length} purchase${rows.length===1?'':'s'}</td><td class="num">${money(total)}</td><td class="num">${money(gst)}</td><td colspan="2"></td></tr></tfoot>`;
+}
+
+// ═══ Outstanding ═══
+function drawOutstanding(){
+  const noReceipt=ALL.filter(i=>!hasReceipt(i.fields));
+  const groups={};
+  ALL.filter(i=>i.fields.Status!==SENT).forEach(i=>{const f=i.fields,k=`${f.Card||'Card not recorded'}|${monthKey(f.PurchaseDate)}`;(groups[k]=groups[k]||[]).push(f);});
+  const unsent=Object.entries(groups).sort((a,b)=>b[0].split('|')[1].localeCompare(a[0].split('|')[1]));
+  let html='';
+  html+=noReceipt.length?`<div class="todo"><h3>Receipts to add (${noReceipt.length})</h3>${noReceipt.map(i=>{const f=i.fields;return`<div class="item">
+      <div class="what"><b>${esc(f.Title)}</b>, ${money(f.Amount)} · ${esc(fmtDate(f.PurchaseDate))} · ${esc(venueOf(f))}<div class="hint">${esc(f.Cardholder)}${f.Card?' · '+esc(f.Card):''}</div></div>
+      <button type="button" class="secondary small" onclick="addLater('${esc(i.id)}')">Add receipt</button></div>`;}).join('')}</div>`
+    :'<div class="todo ok"><h3>Every purchase has a receipt</h3></div>';
+  html+=unsent.length?`<div class="todo"><h3>Not yet sent to accounts</h3>${unsent.map(([k,list])=>{const[card,m]=k.split('|');return`<div class="item">
+      <div class="what"><b>${esc(card)}</b>, ${esc(monthLabel(m))}<div class="hint">${list.length} purchase${list.length===1?'':'s'}, ${money(list.reduce((t,f)=>t+(Number(f.Amount)||0),0))}</div></div>
+      <button type="button" class="secondary small" onclick="openAccounts('${esc(card)}','${esc(m)}')">Open form</button></div>`;}).join('')}</div>`
+    :'<div class="todo ok"><h3>Everything has been sent to accounts</h3></div>';
+  $('outstanding').innerHTML=html;
+}
+function openAccounts(card,month){
+  $('aCard').value=card;
+  if(month){const[y,mo]=month.split('-').map(Number);const last=new Date(y,mo,0).getDate();$('aFrom').value=`${month}-01`;$('aTo').value=`${month}-${String(last).padStart(2,'0')}`;}
+  go('accounts');drawAccounts();
+}
+// Add a receipt to a purchase that was logged without one.
+function addLater(id){laterItem=ALL.find(i=>String(i.id)===String(id));if(laterItem)$('laterPicker').click();}
+async function attachLater(f){
+  const item=laterItem;laterItem=null;if(!item)return;
+  const x=item.fields,file=isImage(f)?await shrinkImage(f):f;
+  status('Uploading receipt…');
+  try{
+    let r={webUrl:'#',id:'',name:file.name};
+    if(!DEMO)r=await uploadReceipt({date:(x.PurchaseDate||todayISO()).slice(0,10),venue:venueOf(x),supplier:x.Title||'Receipt',amount:Number(x.Amount)||0},file);
+    const fields={ReceiptLink:r.webUrl,ReceiptFileId:r.id,ReceiptName:r.name};
+    if(DEMO)Object.assign(item.fields,fields);
+    else await graph(`/sites/${SP_SITE}/lists/${listId}/items/${item.id}/fields`,{method:'PATCH',body:JSON.stringify(fields)});
+    status(`<strong>Receipt added</strong>${esc(x.Title)}, ${money(x.Amount)}.`,'ok');
+    loadAll();
+  }catch(e){if(e.message!=='Redirecting to sign in')status('Could not add the receipt: '+esc(e.message),'err');}
+}
+
+// ═══ For accounts: the card reconciliation form ═══
+const FORM_COLS=['Transaction Date','Tax Invoice Attached','Business','Invoice Total (ex GST)','GST Payable','Invoice Total (inc GST)','Supplier','Description of Expense'];
+let accWired=false;
+function renderAccounts(){
+  const cards=[...new Set(ALL.map(i=>i.fields.Card).filter(Boolean))].sort();
+  const el=$('aCard'),cur=el.value;
+  el.innerHTML=cards.map(c=>`<option>${esc(c)}</option>`).join('')+(ALL.some(i=>!i.fields.Card)?'<option value="">Card not recorded</option>':'');
+  if([...el.options].some(o=>o.value===cur))el.value=cur;
+  if(!$('aTo').value){
+    // Default to last month: Amex statements close near month end.
+    const d=new Date();const y=d.getFullYear(),m=d.getMonth();const first=new Date(y,m-1,1),last=new Date(y,m,0);
+    const iso=x=>`${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`;
+    $('aFrom').value=iso(first);$('aTo').value=iso(last);
+  }
+  if(!accWired){['aCard','aFrom','aTo','aStatement'].forEach(id=>$(id).addEventListener('input',drawAccounts));accWired=true;}
+  drawAccounts();
+}
+function accRows(){
+  const card=$('aCard').value,from=$('aFrom').value,to=$('aTo').value;
+  return ALL.filter(i=>{const f=i.fields,d=(f.PurchaseDate||'').slice(0,10);return (f.Card||'')===card&&(!from||d>=from)&&(!to||d<=to);})
+    .sort((a,b)=>String(a.fields.PurchaseDate).localeCompare(String(b.fields.PurchaseDate)));
+}
+function formRow(f){
+  const inc=Number(f.Amount)||0,gst=Number(f.GST)||0;
+  const desc=[f.Purpose,f.InvoiceNumber?`invoice ${f.InvoiceNumber}`:''].filter(Boolean).join(' – ');
+  return{date:(f.PurchaseDate||'').slice(0,10),attached:hasReceipt(f)?'Yes':'No',business:venueOf(f),ex:Math.round((inc-gst)*100)/100,gst,inc,supplier:f.Title||'',desc};
+}
+function accHead(items){
+  const f=items.map(i=>i.fields);
+  const names=[...new Set(f.map(x=>x.Cardholder).filter(Boolean))],pos=[...new Set(f.map(x=>x.CardholderPosition).filter(Boolean))];
+  return{name:names.join(', '),position:pos.join(', '),date:$('aTo').value,card:$('aCard').value};
+}
+function drawAccounts(){
+  const items=accRows(),rows=items.map(i=>formRow(i.fields)),h=accHead(items);
+  $('aHead').innerHTML=`<div><div class="label">Employee name</div><div class="v">${esc(h.name||'–')}</div></div>
+    <div><div class="label">Position</div><div class="v">${esc(h.position||'–')}</div></div>
+    <div><div class="label">Statement date</div><div class="v">${esc(fmtDate(h.date)||'–')}</div></div>
+    <div><div class="label">Card number</div><div class="v">${esc(h.card||'Not recorded')}</div></div>`;
+  const total=rows.reduce((t,r)=>t+r.inc,0),gst=rows.reduce((t,r)=>t+r.gst,0),ex=rows.reduce((t,r)=>t+r.ex,0);
+  $('aSheet').innerHTML=rows.length?`<thead><tr>${FORM_COLS.map((c,n)=>`<th${n>=3&&n<=5?' class="num"':''}>${c}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(r=>`<tr><td class="nowrap">${esc(fmtDate(r.date))}</td><td class="${r.attached==='No'?'no':''}">${r.attached}</td><td>${esc(r.business)}</td>
+      <td class="num">${money(r.ex)}</td><td class="num">${money(r.gst)}</td><td class="num">${money(r.inc)}</td><td>${esc(r.supplier)}</td><td>${esc(r.desc)}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td colspan="3">Total</td><td class="num">${money(ex)}</td><td class="num">${money(gst)}</td><td class="num">${money(total)}</td><td colspan="2">${items.filter(i=>i.fields.Status===SENT).length} of ${items.length} marked as sent</td></tr></tfoot>`
+    :'<tbody><tr><td class="empty">No purchases on this card between these dates.</td></tr></tbody>';
+  $('aTotal').textContent=money(total);
+  const st=parseMoney($('aStatement').value);
+  if($('aStatement').value&&!isNaN(st)){
+    const bal=Math.round((st-total)*100)/100;
+    $('aBalance').textContent=money(bal).replace('$-','-$');$('aBalance').className='v '+(Math.abs(bal)<0.005?'pos':'att');
+    $('aBalanceNote').textContent=Math.abs(bal)<0.005?'Balanced: the log matches the statement.':bal>0?'The statement is higher: a purchase may not be logged yet.':'The log is higher: a purchase may be on another statement.';
+  }else{$('aBalance').textContent='–';$('aBalance').className='v';$('aBalanceNote').textContent='Enter the statement amount to check it.';}
+  $('accMsg').innerHTML='';
+}
+function accMsg(html,kind='ok'){$('accMsg').innerHTML=`<div class="msg ${kind}">${html}</div>`;}
+const auDate=iso=>iso?iso.split('-').reverse().join('/'):'';
+async function copyRows(){
+  const rows=accRows().map(i=>formRow(i.fields));
+  if(!rows.length)return accMsg('There are no purchases to copy.','err');
+  const tsv=rows.map(r=>[auDate(r.date),r.attached,r.business,r.ex.toFixed(2),r.gst.toFixed(2),r.inc.toFixed(2),r.supplier,r.desc].map(v=>String(v).replace(/[\t\n]+/g,' ')).join('\t')).join('\n');
+  try{await navigator.clipboard.writeText(tsv);accMsg(`<strong>${rows.length} row${rows.length===1?'':'s'} copied</strong>In the reconciliation form, click the first Transaction Date cell and paste.`);}
+  catch(e){accMsg('Your browser blocked copying. Use Download CSV or Download Excel form instead.','err');}
+}
+function fileBase(){return `${$('aCard').value||'Card'} statement ${$('aTo').value||todayISO()}`.replace(/[\\/:*?"<>|]+/g,' ');}
+function saveBlob(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1000);}
+function downloadCsv(){
+  const items=accRows(),rows=items.map(i=>formRow(i.fields)),h=accHead(items);
+  const q=v=>/[",\n]/.test(String(v))?`"${String(v).replace(/"/g,'""')}"`:String(v);
+  const lines=[['Employee Name',h.name],['Position',h.position],['Statement Date',auDate(h.date)],['Card Number',h.card],[],FORM_COLS,
+    ...rows.map(r=>[auDate(r.date),r.attached,r.business,r.ex.toFixed(2),r.gst.toFixed(2),r.inc.toFixed(2),r.supplier,r.desc]),
+    ['Total','','',rows.reduce((t,r)=>t+r.ex,0).toFixed(2),rows.reduce((t,r)=>t+r.gst,0).toFixed(2),rows.reduce((t,r)=>t+r.inc,0).toFixed(2)]];
+  saveBlob(new Blob(['﻿'+lines.map(l=>l.map(q).join(',')).join('\r\n')],{type:'text/csv'}),fileBase()+'.csv');
+}
+function loadScript(src){return new Promise((ok,bad)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>bad(new Error('Could not load '+src));document.head.appendChild(s);});}
+// The whole reconciliation form, laid out like accounts' "Marlin American Express Statement of Account".
+async function downloadXlsx(){
+  try{
+    if(typeof ExcelJS==='undefined')await loadScript('https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js');
+    const items=accRows(),rows=items.map(i=>formRow(i.fields)),h=accHead(items);
+    const wb=new ExcelJS.Workbook(),ws=wb.addWorksheet('Sheet1',{pageSetup:{orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0}});
+    ws.columns=[{width:3},{width:14},{width:12},{width:22},{width:14},{width:12},{width:14},{width:30},{width:18},{width:18},{width:18},{width:18}];
+    const navy='FF14416D',bold={bold:true,name:'Work Sans'},font={name:'Work Sans',size:10};
+    const head=(cell)=>{cell.font={...bold,color:{argb:'FFFFFFFF'}};cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:navy}};cell.alignment={wrapText:true,vertical:'middle'};};
+    ws.getCell('D2').value='Marlin American Express Statement of Account';ws.getCell('D2').font={...bold,size:16,color:{argb:navy}};
+    ws.getCell('D4').value=`Prepared in Frank Finance, ${new Date().toLocaleDateString('en-AU')}`;ws.getCell('D4').font={...font,italic:true};
+    ws.getCell('B7').value='Detail Summary';ws.getCell('B7').font={...bold,size:12,color:{argb:navy}};
+    [['Employee Name',h.name],['Position',h.position],['Statement Date',h.date?new Date(h.date+'T00:00:00'):''],['Card Number',h.card]].forEach(([k,v],n)=>{
+      const r=9+n;ws.getCell(`B${r}`).value=k;ws.getCell(`B${r}`).font=bold;ws.mergeCells(`D${r}:G${r}`);ws.getCell(`D${r}`).value=v;ws.getCell(`D${r}`).font=font;
+      if(v instanceof Date)ws.getCell(`D${r}`).numFmt='dd.mm.yy';
+    });
+    ws.getCell('B14').value='Expenses Listing';ws.getCell('B14').font={...bold,size:12,color:{argb:navy}};
+    ['Transaction Date','Tax Invoice Attached','Business ','Invoice Total (ex GST)','GST Payable','Invoice Total (inc GST)','Supplier','Description of Expense'].forEach((t,n)=>{const c=ws.getRow(16).getCell(2+n);c.value=t;head(c);});
+    ws.mergeCells('I16:L16');ws.getRow(16).height=32;
+    const first=17,count=Math.max(20,rows.length),last=first+count-1,listTop=last+12;
+    for(let n=0;n<count;n++){
+      const r=first+n,row=rows[n],x=ws.getRow(r);ws.mergeCells(`I${r}:L${r}`);
+      if(row){x.getCell(2).value=new Date(row.date+'T00:00:00');x.getCell(3).value=row.attached;x.getCell(4).value=row.business;
+        x.getCell(6).value=row.gst;x.getCell(7).value=row.inc;x.getCell(8).value=row.supplier;x.getCell(9).value=row.desc;}
+      x.getCell(5).value={formula:`G${r}-F${r}`};
+      x.getCell(2).numFmt='dd/mm/yyyy';[5,6,7].forEach(c=>x.getCell(c).numFmt='$#,##0.00');
+      for(let c=2;c<=12;c++){x.getCell(c).font=font;x.getCell(c).border={bottom:{style:'hair',color:{argb:'FFD5DAE7'}}};}
+      x.getCell(3).dataValidation={type:'list',allowBlank:true,formulae:['"Yes,No"']};
+      x.getCell(4).dataValidation={type:'list',allowBlank:true,formulae:[`$B$${listTop}:$B$${listTop+VENUES.length-1}`]};
+    }
+    const t=last+1;ws.mergeCells(`B${t}:D${t}`);ws.getCell(`B${t}`).value='Total';
+    ['E','F','G'].forEach(c=>{ws.getCell(`${c}${t}`).value={formula:`SUM(${c}${first}:${c}${last})`};ws.getCell(`${c}${t}`).numFmt='$#,##0.00';});
+    for(let c=2;c<=7;c++){const cell=ws.getRow(t).getCell(c);cell.font=bold;cell.border={top:{style:'medium',color:{argb:navy}}};}
+    const n1=t+2;ws.getCell(`I${n1}`).value='Notes';ws.getCell(`I${n1}`).font=bold;
+    const st=parseMoney($('aStatement').value),a=t+4;
+    ws.mergeCells(`B${a}:C${a}`);ws.getCell(`B${a}`).value='Total Amex Statement Amount';ws.mergeCells(`D${a}:H${a}`);if(!isNaN(st)&&$('aStatement').value)ws.getCell(`D${a}`).value=st;
+    ws.mergeCells(`B${a+1}:C${a+1}`);ws.getCell(`B${a+1}`).value='Total Transactions';ws.mergeCells(`D${a+1}:H${a+1}`);ws.getCell(`D${a+1}`).value={formula:`SUM(G${t})`};
+    ws.mergeCells(`B${a+2}:C${a+2}`);ws.getCell(`B${a+2}`).value='Balance ';ws.mergeCells(`D${a+2}:H${a+2}`);ws.getCell(`D${a+2}`).value={formula:`D${a}-D${a+1}`};
+    [a,a+1,a+2].forEach(r=>{ws.getCell(`B${r}`).font=bold;ws.getCell(`D${r}`).numFmt='$#,##0.00';ws.getCell(`D${r}`).font=font;});
+    ws.mergeCells(`I${a}:L${a+5}`);ws.getCell(`I${a}`).alignment={wrapText:true,vertical:'top'};
+    ws.getCell(`B${a+3}`).value='Must be sent to accounts within 7 days after receiving statement';ws.getCell(`B${a+3}`).font={...font,italic:true};
+    VENUES.forEach((v,n)=>{ws.getCell(`B${listTop+n}`).value=v==='Other'?'Other - ':v;ws.getCell(`B${listTop+n}`).font={...font,color:{argb:'FF5F6B7A'}};});
+    const buf=await wb.xlsx.writeBuffer();
+    saveBlob(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),fileBase()+'.xlsx');
+  }catch(e){accMsg('Could not make the Excel file: '+esc(e.message),'err');}
+}
+async function markSent(){
+  const items=accRows().filter(i=>i.fields.Status!==SENT);
+  if(!items.length)return accMsg('Everything on this form is already marked as sent.','info');
+  const label=`${$('aCard').value||'Card'} statement ${fmtDate($('aTo').value)}`;
+  if(!confirm(`Mark ${items.length} purchase${items.length===1?'':'s'} as sent to accounts (${label})?`))return;
+  try{
+    for(const i of items){
+      const fields={Status:SENT,StatementPeriod:label};
+      if(DEMO)Object.assign(i.fields,fields);
+      else await graph(`/sites/${SP_SITE}/lists/${listId}/items/${i.id}/fields`,{method:'PATCH',body:JSON.stringify(fields)});
+    }
+    await loadAll();
+    accMsg(`<strong>Marked as sent</strong>${items.length} purchase${items.length===1?'':'s'} on the ${esc(label)}.`);
+  }catch(e){if(e.message!=='Redirecting to sign in')accMsg('Could not update: '+esc(e.message),'err');}
 }
 
 init();
