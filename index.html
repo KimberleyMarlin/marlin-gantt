@@ -2131,6 +2131,7 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
           <button class="btn btn-s" id="ptTagLibBtn" onclick="ptTagLibrary()" title="AI-tags every photo in the library that has no tags yet">Tag every untagged photo</button>
         </div>
         <div id="ptRunBar" style="display:none;position:sticky;top:0;z-index:6;background:var(--surface);border:2px solid var(--accent);border-radius:var(--r);padding:8px 12px;margin-bottom:10px;gap:10px;align-items:center"><span id="ptRunMsg" style="font-size:12px;font-weight:600;flex:1"></span><button type="button" class="btn btn-p" style="font-size:11px;padding:5px 14px" onclick="ptStopRun()">Stop</button></div>
+        <div id="ptBusyNote" style="display:none;border:1px solid var(--attention,#a64a24);color:var(--attention,#a64a24);border-radius:var(--r);padding:8px 12px;margin-bottom:10px;font-size:12px"></div>
         <div id="ptFilters" style="margin-bottom:10px"></div>
         <div id="ptSelBar" style="display:none;position:sticky;top:0;z-index:5;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:8px 10px;margin-bottom:10px;gap:8px;align-items:center;flex-wrap:wrap"></div>
         <div id="ptBreadcrumb" style="font-size:12px;color:var(--text3);margin-bottom:10px"></div>
@@ -7343,8 +7344,8 @@ async function ptSaveTagsManually(itemId,tagsString,silent){
   const tile=document.getElementById('pt-item-'+itemId);
   try{
     const token=await getToken(true);
-    // fetchWithRetry waits and tries again when SharePoint says it is busy (HTTP 429).
-    const patchRes=await fetchWithRetry(`${PT_DRIVE_BASE()}/items/${itemId}/listItem/fields`,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({AITags:tagsString})});
+    // ptFetch waits and tries again when SharePoint says it is busy (HTTP 429).
+    const patchRes=await ptFetch(`${PT_DRIVE_BASE()}/items/${itemId}/listItem/fields`,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({AITags:tagsString})});
     if(!patchRes.ok)throw new Error(patchRes.status===429?'SharePoint is busy. Wait a minute and try again.':'HTTP '+patchRes.status);
     ptApplyTagsUpdate(itemId,tagsString,tile);
     return true;
@@ -7385,14 +7386,14 @@ async function ptTagOne(itemId){
   try{
     const token=await getToken(true);
     const item=ptFindItem(itemId);
-    const res=await fetchWithRetry(PHOTO_TAGGING_BACKEND_URL,{
+    const res=await ptFetch(PHOTO_TAGGING_BACKEND_URL,{
       method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
       body:JSON.stringify({driveId:DIGITAL_MEDIA_DRIVE_ID,itemId,name:item?.name||'',folderPath:ptCurrentFolderPath()||item?.path||''})
     });
     const result=await res.json().catch(()=>({}));
     if(!res.ok)throw new Error(result.error||`Photo tagger error (HTTP ${res.status})`);
     const tagsString=String(result.tags||'');
-    const patchRes=await fetchWithRetry(`${PT_DRIVE_BASE()}/items/${itemId}/listItem/fields`,{
+    const patchRes=await ptFetch(`${PT_DRIVE_BASE()}/items/${itemId}/listItem/fields`,{
       method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
       body:JSON.stringify({AITags:tagsString})
     });
@@ -7401,7 +7402,7 @@ async function ptTagOne(itemId){
     if(ptRenameEnabled&&result.suggestedName&&inMemory?.name){
       try{
         const newName=ptGenerateFileName(inMemory.name,result.suggestedName,itemId);
-        const renameRes=await fetchWithRetry(`${PT_DRIVE_BASE()}/items/${itemId}`,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({name:newName,'@microsoft.graph.conflictBehavior':'fail'})});
+        const renameRes=await ptFetch(`${PT_DRIVE_BASE()}/items/${itemId}`,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({name:newName,'@microsoft.graph.conflictBehavior':'fail'})});
         if(renameRes.ok){
           const renamed=await renameRes.json();
           inMemory.name=renamed.name;
@@ -7449,7 +7450,28 @@ function ptRunSummary(r,total,label){
 
 // Tags up to PT_TAG_CONCURRENCY photos at once — each one is a separate AI call, so running a few
 // in parallel cuts a folder's wait several-fold without tripping rate limits.
-const PT_TAG_CONCURRENCY=4;
+const PT_TAG_CONCURRENCY=2;
+// ── Patient SharePoint calls for Photo Tagging. When Microsoft answers 429 (too many requests) or
+// 503, every photo call pauses together for the time Microsoft asks (Retry-After; 60 s if it gives
+// none), shows a note, then carries on by itself, up to 12 times (about 15 minutes).
+let ptBusyUntil=0;
+function ptBusyNote(){
+  const el=document.getElementById('ptBusyNote');if(!el)return;
+  const left=Math.ceil((ptBusyUntil-Date.now())/1000);
+  if(left>0){el.style.display='block';el.textContent=`SharePoint asked us to slow down. Waiting ${left} s, then carrying on by itself. You can leave this page open.`;setTimeout(ptBusyNote,1000);}
+  else el.style.display='none';
+}
+async function ptFetch(url,options){
+  for(let attempt=0;;attempt++){
+    while(Date.now()<ptBusyUntil)await sleep(Math.min(1000,ptBusyUntil-Date.now()));
+    const res=await fetch(url,options);
+    if(res.status!==429&&res.status!==503&&res.status!==504)return res;
+    if(attempt>=12)return res;
+    const ra=Number(res.headers.get('Retry-After'));
+    const wait=(ra>0?ra:Math.min(60,5*Math.pow(2,attempt)))*1000+Math.random()*1000;
+    ptBusyUntil=Math.max(ptBusyUntil,Date.now()+wait);ptBusyNote();
+  }
+}
 async function ptTagAllUntaggedInFolder(){
   const statusEl=document.getElementById('ptTagStatus');
   const untagged=ptCurrentItems.filter(it=>!it.folder&&ptIsImage(it.name)&&!ptTagsOf(it));
@@ -7502,7 +7524,7 @@ function ptScanOnce(onProgress){
   if(!ptScanPromise)ptScanPromise=ptBuildFullIndex(onProgress).then(idx=>{ptFullIndex=idx;ptSaveIndexCache(idx);return idx;}).finally(()=>{ptScanPromise=null;});
   return ptScanPromise;
 }
-const ptScanError=e=>/429|throttl/i.test(e.message)?'SharePoint is busy (too many requests). Wait a minute or two, then press Search all again.':'Scan failed: '+e.message;
+const ptScanError=e=>/429|throttl/i.test(e.message)?'SharePoint is still busy after waiting about 15 minutes. Close other tabs that have the OS open, wait half an hour, then press Search all again.':'Scan failed: '+e.message;
 async function ptBuildFullIndex(onProgress){
   try{return await ptBuildIndexFromList(onProgress);}
   catch(e){
@@ -7515,7 +7537,7 @@ async function ptBuildIndexFromList(onProgress){
   const token=await getToken(),index=[];
   let next=`${PT_DRIVE_BASE()}/list/items?$top=999&$expand=fields($select=FileLeafRef,FileRef,AITags),driveItem($select=id,name,webUrl,file,size)`,pages=0;
   while(next&&pages<200){
-    const res=await fetchWithRetry(next,{headers:{Authorization:'Bearer '+token}});
+    const res=await ptFetch(next,{headers:{Authorization:'Bearer '+token}});
     if(!res.ok)throw new Error('HTTP '+res.status);
     const data=await res.json();
     for(const li of data.value||[]){
@@ -7527,6 +7549,7 @@ async function ptBuildIndexFromList(onProgress){
       index.push({id:d.id,name,webUrl:d.webUrl||'',path:['Digital Media library',...folders].join('/'),thumb:'',tags:f.AITags||'',size:d.size||0,hash:d.file?.hashes?.quickXorHash||d.file?.hashes?.sha256Hash||''});
     }
     pages++;next=data['@odata.nextLink']||'';
+    if(next)await sleep(300);   // a short breather between pages keeps SharePoint happy
     if(onProgress)onProgress(pages,index.length);
   }
   return index;
@@ -7621,7 +7644,7 @@ async function ptThumbsFor(ids){
     for(let i=0;i<need.length;i+=20){
       const chunk=need.slice(i,i+20);
       try{
-        const res=await fetch('https://graph.microsoft.com/v1.0/$batch',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+        const res=await ptFetch('https://graph.microsoft.com/v1.0/$batch',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
           body:JSON.stringify({requests:chunk.map((id,n)=>({id:String(n),method:'GET',url:`/sites/${SP_SITE}/drives/${DIGITAL_MEDIA_DRIVE_ID}/items/${id}/thumbnails?$select=medium,large`}))})});
         const data=await res.json();
         (data.responses||[]).forEach(r=>{const t=r.body?.value?.[0],url=t?.medium?.url||t?.large?.url||'';if(url)PT_THUMBS.set(chunk[Number(r.id)],url);});
