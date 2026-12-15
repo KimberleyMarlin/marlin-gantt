@@ -50,3 +50,7 @@ Each purchase can be linked to an activity in the OS (the campaigns list, `LIST_
 
 - Frank's Shared log shows "By OS activity": marketing spend per activity against its budget, plus marketing spend not linked.
 - The OS Finance page shows "Card spend by activity": budget, card spend and what is left for each activity, read from the Frank Finance Log.
+
+## Several receipts at once
+
+"Upload them all at once" on the Log a purchase tab takes up to 30 photos or PDFs. Each is read (two at a time) and listed for checking. Each receipt can be saved as a new purchase, attached to a purchase already in the log that has no receipt (same amount within 5 days, offered first), or skipped (offered first when the same supplier and amount already has a receipt). One card and an optional business apply to all of them.
