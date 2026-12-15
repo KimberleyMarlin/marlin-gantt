@@ -69,6 +69,37 @@
   .entry a{font-size:13px;color:var(--navy-500)}
   .hidden{display:none!important}
   .center{text-align:center}
+  body.wide main{max-width:1200px}
+  .tabs{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--accent);border-radius:var(--radius-sm);margin:0 0 var(--space-6);max-width:560px}
+  .tabs button{border:none;border-radius:0;background:var(--surface);color:var(--ink-brand);padding:14px 8px}
+  .tabs button.on{background:var(--accent);color:var(--on-accent)}
+  .filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:var(--space-3);margin-bottom:var(--space-4)}
+  .filters select,.filters input{padding:10px;font-size:15px}
+  .tools{display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:center;margin-bottom:var(--space-4);font-size:14px;color:var(--ink-muted)}
+  .tools a{color:var(--navy-500);font-weight:600}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:var(--space-3);margin-bottom:var(--space-6)}
+  .kpi{background:var(--surface-alt);border-radius:var(--radius-sm);padding:var(--space-3);border-top:3px solid var(--accent)}
+  .kpi.att{border-top-color:var(--attention-line)}
+  .kpi .v{font:800 24px/1.1 var(--font-sans);color:var(--ink-brand);font-variant-numeric:tabular-nums;margin-top:6px}
+  .kpi.att .v{color:var(--attention)}
+  .splits{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:var(--space-6);margin-bottom:var(--space-6)}
+  .split h3{font:700 17px/1.25 var(--font-sans);color:var(--ink-brand);margin:0 0 var(--space-2)}
+  .srow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px var(--space-3);padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+  .srow .n{font-weight:700;color:var(--ink-brand);text-align:right;font-variant-numeric:tabular-nums}
+  .srow .track{grid-column:1/-1;height:6px;background:var(--surface-alt)}
+  .srow .fill{height:6px;background:var(--series-ty)}
+  .srow .fill.mkt{background:var(--series-3)}
+  .scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line)}
+  table.sheet{border-collapse:collapse;width:100%;min-width:980px;font-size:14px}
+  .sheet th{background:var(--accent);color:var(--on-accent);font:800 12px/1.2 var(--font-sans);letter-spacing:.04em;text-transform:uppercase;text-align:left;padding:10px;white-space:nowrap;position:sticky;top:0}
+  .sheet td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top}
+  .sheet tr:nth-child(even) td{background:var(--surface-alt)}
+  .sheet .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .sheet .nowrap{white-space:nowrap}
+  .sheet a{color:var(--navy-500);font-weight:600}
+  .sheet tfoot td{font-weight:800;color:var(--ink-brand);border-top:2px solid var(--line-strong);background:var(--surface)!important}
+  .flag{color:var(--attention);font-weight:700}
+  .empty{padding:var(--space-6);text-align:center;color:var(--ink-muted)}
   .demo{background:var(--gold-100);color:var(--ink-brand);font:800 12px/1.2 var(--font-sans);letter-spacing:.04em;text-transform:uppercase;text-align:center;padding:6px}
 </style>
 </head>
@@ -81,7 +112,12 @@
 
 <main>
   <h1>Frank Finance</h1>
-  <p class="lead">Log a company card purchase and its receipt.</p>
+  <p class="lead" id="lead">Log a company card purchase and its receipt.</p>
+
+  <nav class="tabs hidden" id="tabs">
+    <button type="button" id="tabLog" class="on" onclick="go('')">Log a purchase</button>
+    <button type="button" id="tabSheet" onclick="go('log')">Shared log</button>
+  </nav>
 
   <!-- Signed out -->
   <section id="signedOut" class="hidden">
@@ -97,6 +133,7 @@
 
   <div id="status"></div>
 
+  <div id="logTab">
   <!-- The form -->
   <form id="form" class="hidden" novalidate onsubmit="event.preventDefault();save()">
     <div class="field">
@@ -182,6 +219,30 @@
     <h2>Your recent purchases</h2>
     <div class="entries" id="entries"></div>
   </section>
+  </div>
+
+  <!-- Shared log (step 2) -->
+  <div id="sheetTab" class="hidden">
+    <div class="tools">
+      <button type="button" class="secondary" onclick="loadAll()">Refresh</button>
+      <span id="loadedAt"></span>
+      <a id="spLink" class="hidden" target="_blank" rel="noopener">Open in SharePoint</a>
+    </div>
+    <div class="filters">
+      <div><label for="fMonth">Month</label><select id="fMonth"></select></div>
+      <div><label for="fVenue">Venue</label><select id="fVenue"></select></div>
+      <div><label for="fCategory">Category</label><select id="fCategory"></select></div>
+      <div><label for="fCardholder">Cardholder</label><select id="fCardholder"></select></div>
+      <div><label for="fSearch">Search</label><input id="fSearch" type="search" placeholder="Supplier or purpose"></div>
+    </div>
+    <div class="kpis" id="kpis"></div>
+    <div class="splits">
+      <div class="split"><h3>By venue</h3><div id="byVenue"></div></div>
+      <div class="split"><h3>By category</h3><div id="byCategory"></div><p class="hint">Green bars are the marketing categories that will feed the marketing hub.</p></div>
+    </div>
+    <h2>Purchases</h2>
+    <div class="scroll"><table class="sheet" id="sheet"></table></div>
+  </div>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js"></script>
@@ -222,7 +283,19 @@ const LOG_COLUMNS=[
 ];
 
 const DEMO=new URLSearchParams(location.search).has('demo');
-let msalApp=null,account=null,listId=null,driveId=null,file=null,gstTouched=false,demoEntries=[];
+let msalApp=null,account=null,listId=null,listWebUrl='',ALL=[],loadedAt=null,driveId=null,file=null,gstTouched=false,demoEntries=[];
+
+function demoSeed(){
+  const rows=[
+    ['2026-12-12','Preview User','The Left Bank','Meta Platforms','Marketing & Advertising','Facebook ads for NYE',440,40,1],
+    ['2026-12-10','Sam Taylor','Whitfords Brewing Co','Bunnings Warehouse','Repairs & Maintenance','Tap fittings for the bar',86.5,7.86,1],
+    ['2026-12-08','Preview User','Hotel Darwin','Canva','Subscriptions & Software','Canva Teams monthly',59.99,5.45,1],
+    ['2026-12-05','Alex Nguyen','Mustang Bar','Live Music Co','Entertainment','DJ for Friday night',800,72.73,0],
+    ['2026-11-28','Sam Taylor','The Ravenswood','Costco','Food & Beverage','Garnish and mixers',212.4,0,1],
+    ['2026-11-20','Alex Nguyen','Hospitality Management Enterprises','Qantas','Travel & Accommodation','Flights for supplier visit',389,35.36,1],
+  ];
+  return rows.map(([d,h,v,s,c,p,a,g,r],n)=>({createdDateTime:`${d}T0${n}:00:00Z`,fields:{PurchaseDate:d,Cardholder:h,LoggedBy:h==='Preview User'?'preview@marlingroup.com.au':'',Venue:v,Title:s,Category:c,Purpose:p,Amount:a,GST:g,ReceiptLink:r?'#':'',ReceiptName:r?'receipt.jpg':'',Status:'Logged'}}));
+}
 
 // ═══ Helpers ═══
 const $=id=>document.getElementById(id);
@@ -254,6 +327,7 @@ async function init(){
   if(DEMO){
     show('demoBanner');
     account={name:'Preview User',username:'preview@marlingroup.com.au'};
+    demoEntries=demoSeed();
     showWho();ready();return;
   }
   if(typeof msal==='undefined'){status('The Microsoft sign-in library did not load. Check your connection and reload the page.','err');return;}
@@ -276,8 +350,9 @@ function showWho(){$('who').innerHTML=`${esc(account.name||account.username)}<br
 async function findLog(){
   status('Opening the shared log…');
   try{
-    const lists=await graph(`/sites/${SP_SITE}/lists?$select=id,displayName&$top=200`);
+    const lists=await graph(`/sites/${SP_SITE}/lists?$select=id,displayName,webUrl&$top=200`);
     const found=lists.value.find(l=>l.displayName===LOG_LIST_NAME);
+    if(found)listWebUrl=found.webUrl;
     driveId=await findReceiptsDrive();
     status('');
     if(!found){show('setup');return;}
@@ -303,7 +378,7 @@ async function setUpLog(){
   $('setupBtn').disabled=true;$('setupBtn').textContent='Creating…';
   try{
     const created=await graph(`/sites/${SP_SITE}/lists`,{method:'POST',body:JSON.stringify({displayName:LOG_LIST_NAME,columns:LOG_COLUMNS,list:{template:'genericList'}})});
-    listId=created.id;
+    listId=created.id;listWebUrl=created.webUrl;
     // Show the built-in Title column as "Supplier".
     try{
       const cols=await graph(`/sites/${SP_SITE}/lists/${listId}/columns?$select=id,name`);
@@ -319,8 +394,10 @@ async function setUpLog(){
   }
 }
 function ready(){
+  show('tabs');
   newEntry();
-  loadRecent();
+  route();
+  loadAll();
 }
 
 // ═══ Form ═══
@@ -435,7 +512,7 @@ async function save(){
     $('savedText').textContent=`${v.supplier}, ${money(v.amount)} for ${v.venue} on ${fmtDate(v.date)}. The receipt is in 00. OS > Finance > Receipts.`;
     show('form',false);show('saved');
     window.scrollTo({top:0,behavior:'smooth'});
-    loadRecent();
+    loadAll();
   }catch(e){
     if(e.message==='Redirecting to sign in')return;
     $('saveBtn').disabled=false;$('saveBtn').textContent='Save purchase';
@@ -464,25 +541,100 @@ async function uploadReceipt(v){
   return result;
 }
 
-// ═══ Recent entries (this person's last 10) ═══
-async function loadRecent(){
-  let items=[];
+// ═══ Load every entry (shared by both tabs) ═══
+async function loadAll(){
   try{
-    if(DEMO)items=demoEntries;
+    if(DEMO)ALL=demoEntries;
     else{
-      const me=(account.username||'').replace(/'/g,"''");
-      const r=await graph(`/sites/${SP_SITE}/lists/${listId}/items?$expand=fields&$top=500&$filter=fields/LoggedBy eq '${encodeURIComponent(me)}'`,{headers:{Prefer:'HonorNonIndexedQueriesWarningMayFailRandomly'}});
-      items=r.value.sort((a,b)=>String(b.createdDateTime).localeCompare(String(a.createdDateTime)));
+      const items=[];
+      let next=`${GRAPH}/sites/${SP_SITE}/lists/${listId}/items?$expand=fields&$top=999`;
+      while(next){const r=await graph(next);items.push(...r.value);next=r['@odata.nextLink'];}
+      ALL=items;
     }
-  }catch(e){console.warn('Recent:',e);return;}
+    ALL.sort((a,b)=>String(b.fields.PurchaseDate||'').localeCompare(String(a.fields.PurchaseDate||''))||String(b.createdDateTime).localeCompare(String(a.createdDateTime)));
+    loadedAt=new Date();
+  }catch(e){
+    if(e.message==='Redirecting to sign in')return;
+    console.warn('Load:',e);
+    if(location.hash==='#log')status('Could not load the shared log: '+esc(e.message),'err');
+    return;
+  }
+  renderRecent();
+  renderSheet();
+}
+
+// ═══ Recent entries (this person's last 10) ═══
+function renderRecent(){
   const me=(account.username||'').toLowerCase();
-  const mine=items.filter(i=>(i.fields.LoggedBy||'').toLowerCase()===me).slice(0,10);
+  const mine=ALL.filter(i=>(i.fields.LoggedBy||'').toLowerCase()===me).slice(0,10);
   show('recent',mine.length>0);
   $('entries').innerHTML=mine.map(i=>{const f=i.fields;return`<div class="entry">
     <div class="sup">${esc(f.Title)}</div><div class="amt">${money(f.Amount)}</div>
     <div class="meta">${esc(fmtDate(f.PurchaseDate))} · ${esc(f.Venue)} · ${esc(f.Category)}</div>
-    <div>${f.ReceiptLink&&f.ReceiptLink!=='#'?`<a href="${esc(f.ReceiptLink)}" target="_blank" rel="noopener">Receipt</a>`:''}</div>
+    <div>${hasReceipt(f)?`<a href="${esc(f.ReceiptLink)}" target="_blank" rel="noopener">Receipt</a>`:''}</div>
   </div>`;}).join('');
+}
+
+// ═══ Tabs ═══
+function go(tab){location.hash=tab;}
+function route(){
+  const sheet=location.hash==='#log';
+  show('logTab',!sheet);show('sheetTab',sheet);
+  $('tabLog').classList.toggle('on',!sheet);$('tabSheet').classList.toggle('on',sheet);
+  document.body.classList.toggle('wide',sheet);
+  $('lead').textContent=sheet?'Every purchase logged by every cardholder.':'Log a company card purchase and its receipt.';
+  if(sheet)status('');
+}
+window.addEventListener('hashchange',()=>{if(listId||DEMO)route();});
+
+// ═══ Shared log: filters, totals, table ═══
+const monthKey=iso=>(iso||'').slice(0,7);
+const monthLabel=k=>k?new Date(k+'-01T00:00:00').toLocaleDateString('en-AU',{month:'long',year:'numeric'}):'';
+const hasReceipt=f=>!!(f.ReceiptLink&&f.ReceiptLink!=='#'&&f.ReceiptLink.trim())||(DEMO&&f.ReceiptName);
+function setOptions(id,all,values,label=v=>v){
+  const el=$(id),cur=el.value;
+  el.innerHTML=`<option value="">${all}</option>`+values.map(v=>`<option value="${esc(v)}">${esc(label(v))}</option>`).join('');
+  if(values.includes(cur))el.value=cur;
+}
+let filtersWired=false;
+function renderSheet(){
+  const uniq=key=>[...new Set(ALL.map(i=>i.fields[key]).filter(Boolean))];
+  setOptions('fMonth','All months',[...new Set(ALL.map(i=>monthKey(i.fields.PurchaseDate)).filter(Boolean))].sort().reverse(),monthLabel);
+  setOptions('fVenue','All venues',[...new Set([...VENUES,...uniq('Venue')])]);
+  setOptions('fCategory','All categories',[...new Set([...CATEGORIES,...uniq('Category')])]);
+  setOptions('fCardholder','All cardholders',uniq('Cardholder').sort());
+  if(!filtersWired){['fMonth','fVenue','fCategory','fCardholder','fSearch'].forEach(id=>$(id).addEventListener('input',drawSheet));filtersWired=true;}
+  $('loadedAt').textContent=loadedAt?`Updated ${loadedAt.toLocaleTimeString('en-AU',{hour:'numeric',minute:'2-digit'})}`:'';
+  if(listWebUrl){$('spLink').href=listWebUrl;show('spLink');}
+  drawSheet();
+}
+function drawSheet(){
+  const m=$('fMonth').value,v=$('fVenue').value,c=$('fCategory').value,h=$('fCardholder').value,q=$('fSearch').value.trim().toLowerCase();
+  const rows=ALL.map(i=>i.fields).filter(f=>
+    (!m||monthKey(f.PurchaseDate)===m)&&(!v||f.Venue===v)&&(!c||f.Category===c)&&(!h||f.Cardholder===h)&&
+    (!q||`${f.Title} ${f.Purpose}`.toLowerCase().includes(q)));
+  const sum=(list,k)=>list.reduce((t,f)=>t+(Number(f[k])||0),0);
+  const total=sum(rows,'Amount'),gst=sum(rows,'GST'),missing=rows.filter(f=>!hasReceipt(f)).length;
+  $('kpis').innerHTML=`
+    <div class="kpi"><div class="label">Total spend</div><div class="v">${money(total)}</div></div>
+    <div class="kpi"><div class="label">GST</div><div class="v">${money(gst)}</div></div>
+    <div class="kpi"><div class="label">Purchases</div><div class="v">${rows.length}</div></div>
+    <div class="kpi${missing?' att':''}"><div class="label">No receipt</div><div class="v">${missing}</div></div>`;
+  const split=(key,mark)=>{
+    const g={};rows.forEach(f=>{const k=f[key]||'Not set';g[k]=(g[k]||0)+(Number(f.Amount)||0);});
+    const list=Object.entries(g).sort((a,b)=>b[1]-a[1]);const max=Math.max(...list.map(x=>x[1]),1);
+    return list.length?list.map(([k,n])=>`<div class="srow"><span>${esc(k)}</span><span class="n">${money(n)}</span><div class="track"><div class="fill${mark&&mark(k)?' mkt':''}" style="width:${(n/max*100).toFixed(1)}%"></div></div></div>`).join(''):'<div class="hint">Nothing for these filters.</div>';
+  };
+  $('byVenue').innerHTML=split('Venue');
+  $('byCategory').innerHTML=split('Category',k=>MARKETING_CATEGORIES.includes(k));
+  if(!rows.length){$('sheet').innerHTML=`<tbody><tr><td class="empty">${ALL.length?'No purchases match these filters.':'No purchases logged yet.'}</td></tr></tbody>`;return;}
+  $('sheet').innerHTML=`<thead><tr><th>Date</th><th>Cardholder</th><th>Venue</th><th>Supplier</th><th>Category</th><th>Purpose</th><th class="num">Total paid</th><th class="num">GST</th><th>Receipt</th><th>Status</th></tr></thead>
+  <tbody>${rows.map(f=>`<tr>
+    <td class="nowrap">${esc(fmtDate(f.PurchaseDate))}</td><td>${esc(f.Cardholder)}</td><td>${esc(f.Venue)}</td><td>${esc(f.Title)}</td>
+    <td>${esc(f.Category)}</td><td>${esc(f.Purpose)}</td><td class="num">${money(f.Amount)}</td><td class="num">${money(f.GST)}</td>
+    <td>${hasReceipt(f)?(f.ReceiptLink==='#'?'Attached':`<a href="${esc(f.ReceiptLink)}" target="_blank" rel="noopener">View</a>`):'<span class="flag">Missing</span>'}</td>
+    <td>${esc(f.Status||'Logged')}</td></tr>`).join('')}</tbody>
+  <tfoot><tr><td colspan="6">${rows.length} purchase${rows.length===1?'':'s'}</td><td class="num">${money(total)}</td><td class="num">${money(gst)}</td><td colspan="2"></td></tr></tfoot>`;
 }
 
 init();
