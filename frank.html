@@ -247,6 +247,12 @@
     </div>
 
     <div class="field">
+      <label for="month">Month</label>
+      <select id="month"></select>
+      <div class="hint">The month this purchase counts in. It starts as the purchase date's month; choose another if it belongs to the month before or after. The receipt is filed in this month's folder.</div>
+    </div>
+
+    <div class="field">
       <label for="supplier">Supplier <span class="req">*</span></label>
       <input id="supplier" placeholder="Who was paid">
     </div>
@@ -394,6 +400,7 @@
         <div class="field"><label for="eVenue">Business</label><select id="eVenue"></select></div>
         <div class="field"><label for="eCategory">Category</label><select id="eCategory"></select></div>
       </div>
+      <div class="field"><label for="eMonth">Month</label><select id="eMonth"></select><div class="hint">Changing it moves the receipt to that month's folder.</div></div>
       <div class="field"><label for="ePurpose">Purpose</label><textarea id="ePurpose"></textarea></div>
       <div class="row">
         <div class="field"><label for="eCard">Card used</label><select id="eCard"></select></div>
@@ -499,6 +506,7 @@ const LOG_COLUMNS=[
   {name:'CardholderPosition',displayName:'Cardholder position',text:{}},
   {name:'InvoiceNumber',displayName:'Invoice number',text:{}},
   {name:'ActivityId',displayName:'OS activity ID',text:{}},
+  {name:'Month',displayName:'Month (yyyy-mm)',text:{}},
   {name:'Activity',displayName:'OS activity',text:{}},
 ];
 
@@ -793,7 +801,9 @@ async function saveLink(){
 function fillChoices(){
   $('venue').innerHTML='<option value="">Choose a business</option>'+BUSINESSES.map(([v,l])=>`<option value="${esc(v)}">${esc(l||v)}</option>`).join('');
   $('venue').addEventListener('change',()=>{show('venueOther',$('venue').value==='Other');fillActivities($('activity'),$('venue').value,$('date').value);});
-  $('date').addEventListener('change',()=>fillActivities($('activity'),$('venue').value,$('date').value));
+  $('date').addEventListener('change',()=>{fillActivities($('activity'),$('venue').value,$('date').value);fillMonths($('month'),$('date').value,$('month').dataset.touched?$('month').value:'');});
+  $('month').addEventListener('change',()=>{$('month').dataset.touched='1';});
+  $('eDate').addEventListener('change',()=>fillMonths($('eMonth'),$('eDate').value,$('eMonth').value));
   $('card').addEventListener('change',()=>{show('newCard',$('card').value==='__new');applyCard();});
   $('later').addEventListener('change',()=>{show('laterHint',$('later').checked);if($('later').checked)$('drop').classList.remove('bad');});
   $('category').innerHTML='<option value="">Choose a category</option>'+CATEGORIES.map(c=>`<option>${esc(c)}</option>`).join('');
@@ -826,6 +836,7 @@ function newEntry(){
   fillCards();show('newCard',$('card').value==='__new');
   show('venueOther',false);show('laterHint',false);
   $('date').value=todayISO();
+  delete $('month').dataset.touched;fillMonths($('month'),$('date').value,'');
   fillActivities($('activity'),'',$('date').value,'');
   const lastVenue=localStorage.getItem('frank.venue');if(lastVenue&&VENUES.includes(lastVenue))$('venue').value=lastVenue;
   formMsg('');
@@ -964,6 +975,7 @@ function readForm(){
     category:$('category').value,
     purpose:$('purpose').value.trim(),
     activityId:$('activity').value,
+    month:$('month').value,
   };
   const missing=[];
   if(!file&&!v.later)missing.push('receipt (or tick "I\'ll add the receipt later")');
@@ -1000,6 +1012,7 @@ async function save(){
       PurchaseDate:v.date,Amount:v.amount,GST:v.gst,Category:v.category,Purpose:v.purpose,
       ReceiptLink:receipt.webUrl,ReceiptFileId:receipt.id,ReceiptName:receipt.name,Status:'Logged',
       ActivityId:v.activityId,Activity:v.activityId?activityTitle(v.activityId):'',
+      Month:v.month||monthKey(v.date),
     };
     if(DEMO){const id='demo'+Date.now();if(file)DEMO_FILES[id]=file;demoEntries.unshift({id,fields:{...fields},createdDateTime:new Date().toISOString()});}
     else await graph(`/sites/${SP_SITE}/lists/${listId}/items`,{method:'POST',body:JSON.stringify({fields})});
@@ -1024,11 +1037,19 @@ async function save(){
 }
 // Receipts go to Marketing Documents/00. OS/Finance/Receipts/<yyyy-mm>/<date> <venue> <supplier> <amount>.<ext>.
 // Graph creates any missing folders on upload. Files over 4 MB use an upload session.
+// Moves a receipt into Receipts/<yyyy-mm>, creating that folder if it isn't there yet.
+async function moveReceipt(fileId,month){
+  const enc=p=>p.split('/').map(encodeURIComponent).join('/');
+  try{await graph(`/drives/${driveId}/root:/${enc(RECEIPTS_FOLDER)}:/children`,{method:'POST',body:JSON.stringify({name:month,folder:{},'@microsoft.graph.conflictBehavior':'fail'})});}
+  catch(e){if(e.status!==409)throw e;}
+  const folder=await graph(`/drives/${driveId}/root:/${enc(RECEIPTS_FOLDER+'/'+month)}?$select=id`);
+  return graph(`/drives/${driveId}/items/${encodeURIComponent(fileId)}`,{method:'PATCH',body:JSON.stringify({parentReference:{id:folder.id}})});
+}
 async function uploadReceipt(v,file){
   const ext=(file.name.match(/\.([a-z0-9]+)$/i)?.[1]||(isPdf(file)?'pdf':'jpg')).toLowerCase();
   const clean=s=>s.replace(/[\\/:*?"<>|#%&{}~]+/g,' ').replace(/\s+/g,' ').trim().slice(0,60);
   const name=`${v.date} ${clean(v.venue)} ${clean(v.supplier)} ${v.amount.toFixed(2)}.${ext}`;
-  const path=`${RECEIPTS_FOLDER}/${v.date.slice(0,7)}/${name}`.split('/').map(encodeURIComponent).join('/');
+  const path=`${RECEIPTS_FOLDER}/${v.month||v.date.slice(0,7)}/${name}`.split('/').map(encodeURIComponent).join('/');
   const base=`/drives/${driveId}/root:/${path}:`;
   if(file.size<=4*1048576){
     return graph(`${base}/content?@microsoft.graph.conflictBehavior=rename`,{method:'PUT',body:file,headers:{'Content-Type':file.type||'application/octet-stream'}});
@@ -1094,6 +1115,16 @@ window.addEventListener('hashchange',()=>{if(listId||DEMO)route();});
 
 // ═══ Shared log: filters, totals, table ═══
 const monthKey=iso=>(iso||'').slice(0,7);
+// The month a purchase counts in: its Month if set, otherwise its purchase date's month.
+const monthOf=f=>/^\d{4}-\d{2}$/.test(f.Month||'')?f.Month:monthKey(f.PurchaseDate);
+const shiftMonth=(k,n)=>{const[y,m]=k.split('-').map(Number);const d=new Date(y,m-1+n,1);return`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;};
+// Two months either side of the purchase date's month, plus the current choice.
+function fillMonths(el,date,want){
+  const base=monthKey(date||todayISO()),cur=want||base;
+  const keys=[...new Set([-2,-1,0,1,2].map(n=>shiftMonth(base,n)).concat(cur))].sort();
+  el.innerHTML=keys.map(k=>`<option value="${k}">${esc(monthLabel(k))}${k===base?' (purchase date)':''}</option>`).join('');
+  el.value=cur;
+}
 const monthLabel=k=>k?new Date(k+'-01T00:00:00').toLocaleDateString('en-AU',{month:'long',year:'numeric'}):'';
 const hasReceipt=f=>!!(f.ReceiptLink&&f.ReceiptLink!=='#'&&f.ReceiptLink.trim())||(DEMO&&f.ReceiptName);
 function setOptions(id,all,values,label=v=>v){
@@ -1104,7 +1135,7 @@ function setOptions(id,all,values,label=v=>v){
 let filtersWired=false;
 function renderSheet(){
   const uniq=key=>[...new Set(ALL.map(i=>i.fields[key]).filter(Boolean))];
-  setOptions('fMonth','All months',[...new Set(ALL.map(i=>monthKey(i.fields.PurchaseDate)).filter(Boolean))].sort().reverse(),monthLabel);
+  setOptions('fMonth','All months',[...new Set(ALL.map(i=>monthOf(i.fields)).filter(Boolean))].sort().reverse(),monthLabel);
   setOptions('fVenue','All businesses',[...new Set([...VENUES.filter(v=>v!=='Other'),...ALL.map(i=>venueOf(i.fields)).filter(Boolean)])]);
   setOptions('fCategory','All categories',[...new Set([...CATEGORIES,...uniq('Category')])]);
   setOptions('fCardholder','All cardholders',uniq('Cardholder').sort());
@@ -1117,7 +1148,7 @@ function renderSheet(){
 function drawSheet(){
   const m=$('fMonth').value,v=$('fVenue').value,c=$('fCategory').value,h=$('fCardholder').value,q=$('fSearch').value.trim().toLowerCase();
   const rows=ALL.map(i=>i.fields).filter(f=>
-    (!m||monthKey(f.PurchaseDate)===m)&&(!v||venueOf(f)===v)&&(!c||f.Category===c)&&(!h||f.Cardholder===h)&&
+    (!m||monthOf(f)===m)&&(!v||venueOf(f)===v)&&(!c||f.Category===c)&&(!h||f.Cardholder===h)&&
     (!q||`${f.Title} ${f.Purpose}`.toLowerCase().includes(q)));
   const sum=(list,k)=>list.reduce((t,f)=>t+(Number(f[k])||0),0);
   const total=sum(rows,'Amount'),gst=sum(rows,'GST'),missing=rows.filter(f=>!hasReceipt(f)).length;
@@ -1145,7 +1176,7 @@ function drawSheet(){
   if(!rows.length){$('sheet').innerHTML=`<tbody><tr><td class="empty">${ALL.length?'No purchases match these filters.':'No purchases logged yet.'}</td></tr></tbody>`;return;}
   $('sheet').innerHTML=`<thead><tr><th>Date</th><th>Cardholder</th><th>Business</th><th>Supplier</th><th>Category</th><th>Purpose</th><th class="num">Total paid</th><th class="num">GST</th><th>Receipt</th><th>Status</th></tr></thead>
   <tbody>${rows.map(f=>`<tr>
-    <td class="nowrap">${esc(fmtDate(f.PurchaseDate))}</td><td>${esc(f.Cardholder)}<div class="hint">${esc(f.Card||'')}</div></td><td>${esc(venueOf(f))}</td><td>${esc(f.Title)}</td>
+    <td class="nowrap">${esc(fmtDate(f.PurchaseDate))}${monthOf(f)!==monthKey(f.PurchaseDate)?`<div class="hint">Counted in ${esc(monthLabel(monthOf(f)))}</div>`:''}</td><td>${esc(f.Cardholder)}<div class="hint">${esc(f.Card||'')}</div></td><td>${esc(venueOf(f))}</td><td>${esc(f.Title)}</td>
     <td>${esc(f.Category)}</td><td>${esc(f.Purpose)}${f.InvoiceNumber?`<div class="hint">Invoice ${esc(f.InvoiceNumber)}</div>`:''}${ACTIVITIES?.length?`<div class="hint">${f.ActivityId?`Activity: ${esc(activityTitle(f.ActivityId)||f.Activity)} <button type="button" class="rlink" onclick="openLink('${esc(idOf(f))}')">Change</button>`:`<button type="button" class="rlink" onclick="openLink('${esc(idOf(f))}')">Link to an activity</button>`}</div>`:''}</td><td class="num">${money(f.Amount)}</td><td class="num">${money(f.GST)}</td>
     <td>${hasReceipt(f)?`<button type="button" class="rlink" onclick="viewReceipt('${esc(idOf(f))}')">View</button>`:'<span class="flag">Missing</span>'}</td>
     <td>${esc(f.Status||'Logged')}<div class="nowrap"><button type="button" class="rlink" onclick="openEdit('${esc(idOf(f))}')">Edit</button><button type="button" class="rlink del" onclick="deleteEntry('${esc(idOf(f))}')">Delete</button></div></td></tr>`).join('')}</tbody>
@@ -1156,7 +1187,7 @@ function drawSheet(){
 function drawOutstanding(){
   const noReceipt=ALL.filter(i=>!hasReceipt(i.fields));
   const groups={};
-  ALL.filter(i=>i.fields.Status!==SENT).forEach(i=>{const f=i.fields,k=`${f.Card||'Card not recorded'}|${monthKey(f.PurchaseDate)}`;(groups[k]=groups[k]||[]).push(f);});
+  ALL.filter(i=>i.fields.Status!==SENT).forEach(i=>{const f=i.fields,k=`${f.Card||'Card not recorded'}|${monthOf(f)}`;(groups[k]=groups[k]||[]).push(f);});
   const unsent=Object.entries(groups).sort((a,b)=>b[0].split('|')[1].localeCompare(a[0].split('|')[1]));
   let html='';
   html+=noReceipt.length?`<div class="todo"><h3>Receipts to add (${noReceipt.length})</h3>${noReceipt.map(i=>{const f=i.fields;return`<div class="item">
@@ -1182,7 +1213,7 @@ async function attachLater(f){
   status('Uploading receipt…');
   try{
     let r={webUrl:'#',id:'',name:file.name};
-    if(!DEMO)r=await uploadReceipt({date:(x.PurchaseDate||todayISO()).slice(0,10),venue:venueOf(x),supplier:x.Title||'Receipt',amount:Number(x.Amount)||0},file);
+    if(!DEMO)r=await uploadReceipt({date:(x.PurchaseDate||todayISO()).slice(0,10),month:monthOf(x),venue:venueOf(x),supplier:x.Title||'Receipt',amount:Number(x.Amount)||0},file);
     const fields={ReceiptLink:r.webUrl,ReceiptFileId:r.id,ReceiptName:r.name};
     if(DEMO){Object.assign(item.fields,fields);DEMO_FILES[item.id]=file;}
     else await graph(`/sites/${SP_SITE}/lists/${listId}/items/${item.id}/fields`,{method:'PATCH',body:JSON.stringify(fields)});
@@ -1478,6 +1509,7 @@ function openEdit(id){
   $('eCategory').innerHTML=cats.map(c=>`<option>${esc(c)}</option>`).join('');$('eCategory').value=f.Category||'';
   const cards=[...new Set([...knownCards(),f.Card].filter(Boolean))];
   $('eCard').innerHTML='<option value="">Not recorded</option>'+cards.map(c=>`<option value="${esc(c)}">${esc(cardText(c))}</option>`).join('');$('eCard').value=f.Card||'';
+  fillMonths($('eMonth'),$('eDate').value,monthOf(f));
   show('eActField',!!ACTIVITIES?.length);fillActivities($('eActivity'),v,$('eDate').value,f.ActivityId||'');
   const [base,ext]=splitName(f.ReceiptName);$('eFile').value=base;$('eExt').textContent=ext;$('eFile').dataset.orig=f.ReceiptName||'';
   show('eFileField',hasReceipt(f));
@@ -1499,7 +1531,7 @@ async function saveEdit(){
   if(hasReceipt(editItem.fields)&&!newName)return msg('Enter a name for the receipt file.');
   const act=$('eActivity').value;
   const fields={Title:$('eSupplier').value.trim(),PurchaseDate:$('eDate').value,Amount:amount,GST:gst,InvoiceNumber:$('eInvoice').value.trim(),
-    Venue:$('eVenue').value,Category:$('eCategory').value,Purpose:$('ePurpose').value.trim(),Card:$('eCard').value,Cardholder:$('eCardholder').value.trim()};
+    Venue:$('eVenue').value,Category:$('eCategory').value,Purpose:$('ePurpose').value.trim(),Card:$('eCard').value,Cardholder:$('eCardholder').value.trim(),Month:$('eMonth').value};
   if(ACTIVITIES?.length){fields.ActivityId=act;fields.Activity=act?activityTitle(act):'';}
   $('eSave').disabled=true;$('eSave').textContent='Saving…';
   try{
@@ -1515,6 +1547,10 @@ async function saveEdit(){
           throw new Error(e.status===409?'A file with that name is already in the folder. Choose another name.':'The receipt file could not be renamed: '+e.message);
         }
       }
+    }
+    if(!DEMO&&f.ReceiptFileId&&fields.Month!==monthOf(f)){
+      try{const r=await moveReceipt(f.ReceiptFileId,fields.Month);if(r?.webUrl)fields.ReceiptLink=r.webUrl;}
+      catch(e){if(e.message==='Redirecting to sign in')throw e;throw new Error(e.status===409?`A file with the same name is already in the ${monthLabel(fields.Month)} folder. Rename the receipt first.`:'The receipt could not be moved to that month\'s folder: '+e.message);}
     }
     if(DEMO)Object.assign(f,fields);
     else await graph(`/sites/${SP_SITE}/lists/${listId}/items/${editItem.id}/fields`,{method:'PATCH',body:JSON.stringify(fields)});
