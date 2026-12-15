@@ -150,6 +150,7 @@
   .bgrid{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-2) var(--space-3)}
   .bgrid .full{grid-column:1/-1}
   .bgrid .field{margin:0}
+  .actq{margin-bottom:var(--space-2)}
   .cardform{border:1px solid var(--line);border-radius:var(--radius-sm);padding:var(--space-4);margin-top:var(--space-4)}
   .cardform h3{font:700 17px/1.25 var(--font-sans);color:var(--ink-brand);margin:0 0 var(--space-3)}
   .rlink.del{color:var(--attention);margin-left:var(--space-2)}
@@ -282,6 +283,7 @@
 
     <div class="field hidden" id="activityField">
       <label for="activity">Marlin OS activity</label>
+      <input type="search" id="activityQ" class="actq" placeholder="Search activities, e.g. NYE or Darwin" aria-label="Search activities">
       <select id="activity"></select>
       <div class="hint">Optional. Links this spend to an activity in the OS, so it counts against that activity's budget.</div>
     </div>
@@ -442,7 +444,7 @@
         <div class="field"><label for="eCard">Card used</label><select id="eCard"></select></div>
         <div class="field"><label for="eCardholder">Cardholder</label><input id="eCardholder"></div>
       </div>
-      <div class="field hidden" id="eActField"><label for="eActivity">Marlin OS activity</label><select id="eActivity"></select></div>
+      <div class="field hidden" id="eActField"><label for="eActivity">Marlin OS activity</label><input type="search" id="eActivityQ" class="actq" placeholder="Search activities" aria-label="Search activities"><select id="eActivity"></select></div>
       <div class="field" id="eFileField">
         <label for="eFile">Receipt file name</label>
         <div class="fname"><input id="eFile"><span id="eExt"></span></div>
@@ -459,7 +461,7 @@
   <div class="vpanel" style="width:min(560px,100%)">
     <div class="vbar"><div><div class="t" id="linkTitle">Link to a Marlin OS activity</div><div class="hint" id="linkWhat"></div></div></div>
     <div style="padding:var(--space-4)">
-      <label for="linkSel">Activity</label><select id="linkSel"></select>
+      <label for="linkSel">Activity</label><input type="search" id="linkSelQ" class="actq" placeholder="Search activities, e.g. NYE or Darwin" aria-label="Search activities"><select id="linkSel"></select>
       <div id="linkMsg" style="margin-top:var(--space-3)"></div>
       <div class="actions"><button type="button" class="primary" id="linkSave" onclick="saveLink()">Save</button><button type="button" class="secondary" onclick="closeLink()">Cancel</button></div>
     </div>
@@ -563,7 +565,9 @@ function demoActivities(){
   return[{id:'101',title:'NYE at The Left Bank',start:'2026-12-31',end:'2027-01-01',venue:'The Left Bank',budget:1500},
     {id:'102',title:'Summer Sessions',start:'2026-12-01',end:'2027-01-31',venue:'Hotel Darwin',budget:800},
     {id:'103',title:'Melbourne Cup lunch',start:'2026-11-03',end:'2026-11-03',venue:'The Ravenswood',budget:600},
-    {id:'104',title:'Christmas gift cards',start:'2026-12-01',end:'2026-12-24',venue:'All Venues',budget:2000}];
+    {id:'104',title:'Christmas gift cards',start:'2026-12-01',end:'2026-12-24',venue:'All Venues',budget:2000},
+    {id:'105',title:'Winter Wonderland',start:'2025-07-05',end:'2025-07-20',venue:'The Left Bank',budget:900},
+    {id:'106',title:'Darwin Cup weekend',start:'2025-08-01',end:'2025-08-03',venue:'Hotel Darwin',budget:700}];
 }
 function demoSeed(){
   const rows=[
@@ -800,17 +804,26 @@ function activityFits(a,business){
   return !v||/all venues|group/.test(v)||keys.some(k=>v.includes(k));
 }
 // Activities for the business, those around the purchase date first.
-function fillActivities(el,business,date,want){
+// Every activity is offered: the business's activities around the purchase date first, then its
+// other activities (newest first), then other businesses'. The search box beside it narrows the list.
+function fillActivities(el,business,date,want,query){
   if(!el||!ACTIVITIES)return;
+  el.dataset.biz=business||'';el.dataset.date=date||'';
+  const q=String(query??($(el.id+'Q')?.value||'')).trim().toLowerCase();
   const cur=want??el.value,d=date||todayISO();
-  const fits=ACTIVITIES.filter(a=>activityFits(a,business));
+  const pool=q?ACTIVITIES.filter(a=>`${a.title} ${a.venue} ${fmtDate(a.start)}`.toLowerCase().includes(q)):ACTIVITIES;
+  const fits=pool.filter(a=>activityFits(a,business)),fitIds=new Set(fits.map(a=>a.id));
   const near=fits.filter(a=>d>=addDays(a.start,-90)&&d<=addDays(a.end,30)).sort((a,b)=>Math.abs(dayDiff(a.start,d))-Math.abs(dayDiff(b.start,d)));
   const nearIds=new Set(near.map(a=>a.id));
-  const other=fits.filter(a=>!nearIds.has(a.id)&&a.start>=addDays(d,-365)&&a.start<=addDays(d,365)).sort((a,b)=>b.start.localeCompare(a.start));
+  const newest=(a,b)=>b.start.localeCompare(a.start);
+  const other=fits.filter(a=>!nearIds.has(a.id)).sort(newest);
+  const rest=BUSINESS_VENUE_KEYS[business]?pool.filter(a=>!fitIds.has(a.id)).sort(newest):[];
   const opt=a=>`<option value="${esc(a.id)}">${esc(a.title)} · ${esc(fmtDate(a.start))}${a.venue?' · '+esc(a.venue):''}</option>`;
-  el.innerHTML='<option value="">Not linked to an activity</option>'
+  const label=VENUES.includes(business)?BUSINESSES.find(b=>b[0]===business)?.[0]:'';
+  el.innerHTML=`<option value="">${q&&!near.length&&!other.length&&!rest.length?'No activities match the search':'Not linked to an activity'}</option>`
     +(near.length?`<optgroup label="Around this date">${near.map(opt).join('')}</optgroup>`:'')
-    +(other.length?`<optgroup label="Other activities">${other.map(opt).join('')}</optgroup>`:'');
+    +(other.length?`<optgroup label="${esc(near.length?'Earlier and later':'Activities')}${label?' for '+esc(label):''}">${other.map(opt).join('')}</optgroup>`:'')
+    +(rest.length?`<optgroup label="Other businesses">${rest.map(opt).join('')}</optgroup>`:'');
   if(cur&&![...el.options].some(o=>o.value===cur)){const a=ACTIVITIES.find(x=>x.id===cur);if(a)el.insertAdjacentHTML('beforeend',opt(a));}
   el.value=cur||'';
 }
@@ -819,7 +832,7 @@ function openLink(id){
   linkItem=ALL.find(i=>String(i.id)===String(id));if(!linkItem)return;
   const f=linkItem.fields;
   $('linkWhat').textContent=`${f.Title||'Purchase'}, ${money(f.Amount)} · ${fmtDate(f.PurchaseDate)} · ${venueOf(f)}`;
-  fillActivities($('linkSel'),venueOf(f),(f.PurchaseDate||'').slice(0,10),f.ActivityId||'');
+  $('linkSelQ').value='';fillActivities($('linkSel'),venueOf(f),(f.PurchaseDate||'').slice(0,10),f.ActivityId||'');
   $('linkMsg').innerHTML='';show('linkDlg');$('linkSel').focus();
 }
 function closeLink(){show('linkDlg',false);linkItem=null;}
@@ -843,7 +856,8 @@ function fillChoices(){
   $('venue').addEventListener('change',()=>{$('venue').dataset.touched='1';$('venue').classList.remove('auto');show('venueOther',$('venue').value==='Other');fillActivities($('activity'),$('venue').value,$('date').value);});
   $('date').addEventListener('change',()=>{fillActivities($('activity'),$('venue').value,$('date').value);fillMonths($('month'),$('date').value,$('month').dataset.touched?$('month').value:'');});
   $('month').addEventListener('change',()=>{$('month').dataset.touched='1';});
-  $('eDate').addEventListener('change',()=>fillMonths($('eMonth'),$('eDate').value,$('eMonth').value));
+  $('eDate').addEventListener('change',()=>{fillMonths($('eMonth'),$('eDate').value,$('eMonth').value);fillActivities($('eActivity'),$('eVenue').value,$('eDate').value);});
+  $('eVenue').addEventListener('change',()=>fillActivities($('eActivity'),$('eVenue').value,$('eDate').value));
   $('card').addEventListener('change',()=>{show('newCard',$('card').value==='__new');applyCard();});
   $('later').addEventListener('change',()=>{show('laterHint',$('later').checked);if($('later').checked)$('drop').classList.remove('bad');});
   $('category').innerHTML='<option value="">Choose a category</option>'+CATEGORIES.map(c=>`<option>${esc(c)}</option>`).join('');
@@ -877,7 +891,7 @@ function newEntry(){
   show('venueOther',false);show('laterHint',false);
   $('date').value=todayISO();
   delete $('month').dataset.touched;fillMonths($('month'),$('date').value,'');
-  fillActivities($('activity'),'',$('date').value,'');
+  $('activityQ').value='';fillActivities($('activity'),'',$('date').value,'');
   const lastVenue=localStorage.getItem('frank.venue');if(lastVenue&&VENUES.includes(lastVenue))$('venue').value=lastVenue;
   formMsg('');
   show('saved',false);show('form');
@@ -927,6 +941,7 @@ function wireUpload(){
   const emailUi=()=>{show('bEmailTo',$('bEmail').checked);show('bEmailHint',$('bEmail').checked);};emailUi();
   $('bEmail').addEventListener('change',()=>{localStorage.setItem('frank.emailAccounts',$('bEmail').checked?'1':'0');emailUi();});
   $('bEmailTo').addEventListener('change',()=>localStorage.setItem('frank.accountsEmail',$('bEmailTo').value.trim()));
+  ['activity','eActivity','linkSel'].forEach(id=>$(id+'Q').addEventListener('input',()=>{const el=$(id);fillActivities(el,el.dataset.biz,el.dataset.date,el.value);}));
   $('bPicker').addEventListener('change',e=>{addBulkFiles([...e.target.files]);e.target.value='';});
   const bd=$('bDrop');
   ['dragenter','dragover'].forEach(ev=>bd.addEventListener(ev,e=>{e.preventDefault();bd.classList.add('over');}));
@@ -1844,7 +1859,7 @@ function openEdit(id){
   const cards=[...new Set([...knownCards(),f.Card].filter(Boolean))];
   $('eCard').innerHTML='<option value="">Not recorded</option>'+cards.map(c=>`<option value="${esc(c)}">${esc(cardText(c))}</option>`).join('');$('eCard').value=f.Card||'';
   fillMonths($('eMonth'),$('eDate').value,monthOf(f));
-  show('eActField',!!ACTIVITIES?.length);fillActivities($('eActivity'),v,$('eDate').value,f.ActivityId||'');
+  show('eActField',!!ACTIVITIES?.length);$('eActivityQ').value='';fillActivities($('eActivity'),v,$('eDate').value,f.ActivityId||'');
   const [base,ext]=splitName(f.ReceiptName);$('eFile').value=base;$('eExt').textContent=ext;$('eFile').dataset.orig=f.ReceiptName||'';
   show('eFileField',hasReceipt(f));
   $('eMsg').innerHTML='';show('editDlg');$('eSupplier').focus();
