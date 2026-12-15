@@ -1,6 +1,6 @@
 import { app } from '@azure/functions';
 import Anthropic from '@anthropic-ai/sdk';
-import { tenantOf, userOf, userAllowed } from './tagger.js';
+import { frankCallerError } from './frank-auth.js';
 import { RECEIPT_MODEL, RECEIPT_SCHEMA, RECEIPT_SYSTEM_PROMPT, buildReceiptPrompt, cleanReceipt, checkReceiptUpload } from './receipt.js';
 
 // Frank Finance: read a receipt photo or PDF and return its date, supplier, total, GST, invoice
@@ -19,23 +19,9 @@ app.http('read-receipt', {
   methods: ['POST'],
   authLevel: 'anonymous', // access is enforced below with the caller's Microsoft token
   handler: async (request, context) => {
-    const allowedTenant = process.env.ALLOWED_TENANT_ID;
-    if (!allowedTenant || !process.env.ANTHROPIC_API_KEY) {
-      return json(500, { error: 'The receipt reader is not set up yet (missing ALLOWED_TENANT_ID or ANTHROPIC_API_KEY).' });
-    }
-
-    // 1. Marlin sign-in only. The tenant and user in the token are a quick pre-check; the token is
-    //    then verified by asking Microsoft Graph who it belongs to.
-    const auth = request.headers.get('authorization') || '';
-    const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
-    if (!token || tenantOf(token) !== allowedTenant) {
-      return json(401, { error: 'Sign in to Frank with your Marlin Microsoft account first.' });
-    }
-    if (!userAllowed(userOf(token), process.env.RECEIPT_ALLOWED_USERS)) {
-      return json(403, { error: 'Receipt reading is not switched on for your account yet. Fill the details in by hand.' });
-    }
-    const me = await fetch('https://graph.microsoft.com/v1.0/me?$select=id', { headers: { Authorization: `Bearer ${token}` } });
-    if (!me.ok) return json(401, { error: 'Microsoft did not accept your sign-in. Sign out of Frank and back in.' });
+    // 1. Marlin sign-in only (see frank-auth.js).
+    const denied = await frankCallerError(request, 'RECEIPT_ALLOWED_USERS');
+    if (denied) return denied;
 
     // 2. The file, as base64 from the page.
     let body;

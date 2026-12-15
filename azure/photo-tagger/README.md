@@ -4,6 +4,7 @@ One Function App with two endpoints, sharing the Anthropic key and the Marlin si
 
 - `POST /api/tag-photo`: Photo Tagging in the OS (below).
 - `POST /api/read-receipt`: auto-reads receipts in Frank Finance (`frank.html`), see "Receipt reader" at the end.
+- `POST /api/read-statement`: reads a card statement PDF into its date, card digits, total and charge lines, for Frank's statement check (`src/statement.js`, medium effort). Same sign-in check and `RECEIPT_ALLOWED_USERS` list; Frank finds it from `RECEIPT_READER_URL`.
 
 Tags photos in the SharePoint **Digital Media** library with Claude, for the OS's Photo Tagging page.
 It keeps the Anthropic API key out of the public `index.html`.

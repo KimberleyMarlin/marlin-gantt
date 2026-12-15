@@ -121,6 +121,9 @@
   .sheet td.no{color:var(--attention);font-weight:700}
   .auto{background:var(--positive-tint)!important}
   #readNote{color:var(--ink-brand);font-weight:600}
+  .mtable td.st{white-space:nowrap;font-weight:700}
+  .mtable td.st.ok{color:var(--positive)}
+  .mtable td.st.att{color:var(--attention)}
   .demo{background:var(--gold-100);color:var(--ink-brand);font:800 12px/1.2 var(--font-sans);letter-spacing:.04em;text-transform:uppercase;text-align:center;padding:6px}
 </style>
 </head>
@@ -296,12 +299,22 @@
 
   <!-- For accounts: Sarah's Amex reconciliation form -->
   <div id="accTab" class="hidden">
+    <div class="todo ok" id="stmtBox" style="border-left-color:var(--accent)">
+      <h3>Card statement</h3>
+      <div class="drop" id="sDrop" tabindex="0" style="padding:var(--space-3)">
+        <p>Drop the statement here (PDF, or the CSV download from your card's website), or</p>
+        <div style="margin-top:var(--space-2)"><button type="button" class="secondary" onclick="document.getElementById('stmtPicker').click()">Choose statement</button></div>
+      </div>
+      <input type="file" id="stmtPicker" accept=".pdf,.csv,application/pdf,text/csv" class="hidden">
+      <div class="hint" id="stmtNote" role="status"></div>
+    </div>
     <div class="filters">
       <div><label for="aCard">Card</label><select id="aCard"></select></div>
       <div><label for="aFrom">Statement from</label><input id="aFrom" type="date"></div>
       <div><label for="aTo">Statement date</label><input id="aTo" type="date"></div>
     </div>
     <div class="formhead" id="aHead"></div>
+    <div id="matchBox" class="hidden"></div>
     <div class="scroll"><table class="sheet" id="aSheet"></table></div>
     <div class="recon">
       <div class="box"><label for="aStatement">Total statement amount</label><div class="money"><span>$</span><input id="aStatement" inputmode="decimal" placeholder="From the card statement"></div></div>
@@ -376,7 +389,7 @@ const LOG_COLUMNS=[
 ];
 
 const DEMO=new URLSearchParams(location.search).has('demo');
-let PROFILE={},msalApp=null,account=null,listId=null,listWebUrl='',ALL=[],laterItem=null,loadedAt=null,driveId=null,file=null,gstTouched=false,demoEntries=[];
+let STATEMENT=null,PROFILE={},msalApp=null,account=null,listId=null,listWebUrl='',ALL=[],laterItem=null,loadedAt=null,driveId=null,file=null,gstTouched=false,demoEntries=[];
 
 function demoSeed(){
   const rows=[
@@ -580,6 +593,11 @@ function wireUpload(){
   window.addEventListener('drop',e=>e.preventDefault());
   $('camera').addEventListener('change',e=>{if(e.target.files[0])takeFile(e.target.files[0]);e.target.value='';});
   $('picker').addEventListener('change',e=>{if(e.target.files[0])takeFile(e.target.files[0]);e.target.value='';});
+  $('stmtPicker').addEventListener('change',e=>{if(e.target.files[0])readStatement(e.target.files[0]);e.target.value='';});
+  const sd=$('sDrop');
+  ['dragenter','dragover'].forEach(ev=>sd.addEventListener(ev,e=>{e.preventDefault();sd.classList.add('over');}));
+  ['dragleave','drop'].forEach(ev=>sd.addEventListener(ev,e=>{e.preventDefault();sd.classList.remove('over');}));
+  sd.addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f)readStatement(f);});
   $('laterPicker').addEventListener('change',e=>{if(e.target.files[0])attachLater(e.target.files[0]);e.target.value='';});
 }
 function isPdf(f){return f.type==='application/pdf'||/\.pdf$/i.test(f.name);}
@@ -886,7 +904,7 @@ async function attachLater(f){
 const FORM_COLS=['Transaction Date','Tax Invoice Attached','Business','Invoice Total (ex GST)','GST Payable','Invoice Total (inc GST)','Supplier','Description of Expense'];
 let accWired=false;
 function renderAccounts(){
-  const cards=[...new Set(ALL.map(i=>i.fields.Card).filter(Boolean))].sort();
+  const cards=[...new Set([...ALL.map(i=>i.fields.Card),STATEMENT?.card].filter(Boolean))].sort();
   const el=$('aCard'),cur=el.value;
   el.innerHTML=cards.map(c=>`<option>${esc(c)}</option>`).join('')+(ALL.some(i=>!i.fields.Card)?'<option value="">Card not recorded</option>':'');
   if([...el.options].some(o=>o.value===cur))el.value=cur;
@@ -901,7 +919,9 @@ function renderAccounts(){
 }
 function accRows(){
   const card=$('aCard').value,from=$('aFrom').value,to=$('aTo').value;
-  return ALL.filter(i=>{const f=i.fields,d=(f.PurchaseDate||'').slice(0,10);return (f.Card||'')===card&&(!from||d>=from)&&(!to||d<=to);})
+  // With a statement loaded, purchases matched to it count even if logged a few days either side.
+  const matchedIds=STATEMENT&&STATEMENT.card===card?new Set(matchStatement().matched.map(p=>p.item.id)):new Set();
+  return ALL.filter(i=>{const f=i.fields,d=(f.PurchaseDate||'').slice(0,10);return matchedIds.has(i.id)||(f.Card||'')===card&&(!from||d>=from)&&(!to||d<=to);})
     .sort((a,b)=>String(a.fields.PurchaseDate).localeCompare(String(b.fields.PurchaseDate)));
 }
 function formRow(f){
@@ -934,6 +954,7 @@ function drawAccounts(){
     $('aBalanceNote').textContent=Math.abs(bal)<0.005?'Balanced: the log matches the statement.':bal>0?'The statement is higher: a purchase may not be logged yet.':'The log is higher: a purchase may be on another statement.';
   }else{$('aBalance').textContent='–';$('aBalance').className='v';$('aBalanceNote').textContent='Enter the statement amount to check it.';}
   $('accMsg').innerHTML='';
+  drawMatch();
 }
 function accMsg(html,kind='ok'){$('accMsg').innerHTML=`<div class="msg ${kind}">${html}</div>`;}
 const auDate=iso=>iso?iso.split('-').reverse().join('/'):'';
@@ -1001,6 +1022,152 @@ async function downloadXlsx(){
     saveBlob(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),fileBase()+'.xlsx');
   }catch(e){accMsg('Could not make the Excel file: '+esc(e.message),'err');}
 }
+// ═══ Statement upload and matching (step 4) ═══
+// A statement comes in as a PDF (read by the statement reader in azure/photo-tagger) or as the CSV
+// download from the card's website (read here, no AI needed). Its charges are then matched to the
+// log on amount, allowing a few days' difference in date: card networks often date a charge a day
+// before the supplier's invoice.
+const MATCH_DAYS=5;
+const STATEMENT_READER_URL=RECEIPT_READER_URL?RECEIPT_READER_URL.replace(/read-receipt$/,'read-statement'):'';
+function stmtNote(t,kind){$('stmtNote').innerHTML=t?(kind?`<div class="msg ${kind}">${t}</div>`:esc(t)):'';}
+async function readStatement(f){
+  const pdf=isPdf(f),csv=/\.csv$/i.test(f.name)||f.type==='text/csv';
+  if(!pdf&&!csv)return stmtNote('Use the statement PDF, or the CSV download from your card\'s website.','err');
+  stmtNote('Reading the statement…');
+  try{
+    let st;
+    if(csv)st=parseStatementCsv(await f.text());
+    else if(DEMO){await new Promise(x=>setTimeout(x,600));st=demoStatement();}
+    else{
+      if(!STATEMENT_READER_URL)return stmtNote('Reading PDF statements switches on once the receipt reader is set up. For now, download the statement as a CSV file from your card\'s website and drop that here.','info');
+      const res=await fetch(STATEMENT_READER_URL,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+await token()},body:JSON.stringify({mediaType:'application/pdf',data:await fileToBase64(f)})});
+      st=await res.json().catch(()=>({}));
+      if(!res.ok)throw new Error(st.error||`The statement reader failed (HTTP ${res.status}).`);
+      if(!st.isStatement)return stmtNote('This doesn\'t look like a card statement.','err');
+    }
+    useStatement(st,f.name);
+  }catch(e){if(e.message!=='Redirecting to sign in')stmtNote('Could not read the statement: '+esc(e.message),'err');}
+}
+function useStatement(st,fileName){
+  const charges=st.lines.filter(l=>!l.isCredit);
+  if(!charges.length)return stmtNote('No charges were found in this statement.','err');
+  const dates=charges.map(l=>l.date).sort();
+  // Pick the card: a logged card whose last 4 digits end the statement's card number, else a new one.
+  const digits=st.cardLastDigits||'';
+  const known=[...new Set(ALL.map(i=>i.fields.Card).filter(Boolean))];
+  const card=(digits&&known.find(c=>{const m=c.match(/(\d{4})\s*$/);return m&&digits.endsWith(m[1]);}))
+    ||(digits?`${st.issuer&&/visa|master/i.test(st.issuer)?st.issuer.replace(/card/i,'').trim():'Amex'} ending ${digits.slice(-4)}`:$('aCard').value);
+  const total=st.totalNewCharges||charges.reduce((t,l)=>t+Number(l.amount),0).toFixed(2);
+  STATEMENT={card,date:st.statementDate||dates[dates.length-1],from:dates[0],total,lines:charges,fileName};
+  renderAccounts();
+  $('aCard').value=card;$('aFrom').value=STATEMENT.from;$('aTo').value=STATEMENT.date;$('aStatement').value=total;
+  drawAccounts();
+  stmtNote(`<strong>Statement read: ${esc(card)}, ${esc(fmtDate(STATEMENT.date))}</strong>${charges.length} charges, total ${money(total)}.${st.skipped?` ${st.skipped} line${st.skipped===1?'':'s'} couldn't be read: check them against the PDF.`:''} The check is below.`,'ok');
+}
+// CSV from the card's website. Finds the date, description and amount columns by their headings.
+function parseCsvText(text){
+  const rows=[];let row=[],cell='',q=false;
+  for(let i=0;i<text.length;i++){const c=text[i];
+    if(q){if(c==='"'){if(text[i+1]==='"'){cell+='"';i++;}else q=false;}else cell+=c;}
+    else if(c==='"')q=true;else if(c===','){row.push(cell);cell='';}
+    else if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;row.push(cell);rows.push(row);row=[];cell='';}
+    else cell+=c;}
+  if(cell||row.length){row.push(cell);rows.push(row);}
+  return rows.filter(r=>r.some(x=>x.trim()));
+}
+function csvDate(v){
+  v=String(v||'').trim();let m;
+  if((m=v.match(/^(\d{4})-(\d{2})-(\d{2})/)))return `${m[1]}-${m[2]}-${m[3]}`;
+  if((m=v.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/)))return `${m[3].length===2?'20'+m[3]:m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
+  const d=new Date(v);return isNaN(d)?'':`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+function parseStatementCsv(text){
+  const rows=parseCsvText(text.replace(/^﻿/,''));
+  const h=rows.findIndex(r=>r.some(c=>/date/i.test(c))&&r.some(c=>/amount|debit/i.test(c)));
+  if(h<0)throw new Error('the CSV has no Date and Amount columns');
+  const head=rows[h].map(c=>c.trim().toLowerCase());
+  const col=re=>head.findIndex(c=>re.test(c));
+  const iDate=col(/^date|transaction date/),iDesc=col(/description|details|merchant|narrative/),iAmt=col(/^amount/),iDebit=col(/debit/),iCredit=col(/credit/);
+  const lines=[];
+  for(const r of rows.slice(h+1)){
+    const date=csvDate(r[iDate]);const desc=(r[iDesc]||'').trim();
+    let amt=iAmt>=0?parseMoney(r[iAmt]):parseMoney(r[iDebit]);
+    let isCredit=false;
+    if(iAmt<0&&iCredit>=0&&!isNaN(parseMoney(r[iCredit]))&&parseMoney(r[iCredit])>0){amt=parseMoney(r[iCredit]);isCredit=true;}
+    if(!date||isNaN(amt)||amt===0)continue;
+    if(amt<0){isCredit=true;amt=-amt;}
+    if(/payment.*thank|bpay payment/i.test(desc))isCredit=true;
+    lines.push({date,description:desc,amount:amt.toFixed(2),isCredit});
+  }
+  if(!lines.length)throw new Error('no transactions were found in the CSV');
+  const iAcct=col(/account|card/);
+  const digits=iAcct>=0?(rows.slice(h+1).map(r=>String(r[iAcct]||'').replace(/\D/g,'')).find(d=>d.length>=4)||''):'';
+  return{isStatement:true,issuer:'',statementDate:'',cardLastDigits:digits,totalNewCharges:'',lines,skipped:0};
+}
+const dayDiff=(a,b)=>Math.round((new Date(a+'T00:00:00')-new Date(b+'T00:00:00'))/86400000);
+const addDays=(iso,n)=>{const d=new Date(iso+'T00:00:00');d.setDate(d.getDate()+n);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
+function matchStatement(){
+  const card=$('aCard').value,from=$('aFrom').value,to=$('aTo').value;
+  const pool=ALL.filter(i=>{const f=i.fields,d=(f.PurchaseDate||'').slice(0,10);return (!f.Card||f.Card===card)&&d&&(!from||d>=addDays(from,-MATCH_DAYS))&&(!to||d<=addDays(to,MATCH_DAYS));});
+  // Every amount-equal pair within the window, closest dates first, each side used once.
+  const pairs=[];
+  STATEMENT.lines.forEach((l,li)=>pool.forEach(i=>{const f=i.fields;
+    if(Math.abs((Number(f.Amount)||0)-Number(l.amount))<0.005){const dd=Math.abs(dayDiff(l.date,(f.PurchaseDate||'').slice(0,10)));if(dd<=MATCH_DAYS)pairs.push({li,item:i,dd,sameCard:f.Card===card});}}));
+  pairs.sort((a,b)=>a.dd-b.dd||(b.sameCard-a.sameCard));
+  const usedL=new Set(),usedI=new Set(),matched=[];
+  for(const p of pairs){if(usedL.has(p.li)||usedI.has(p.item.id))continue;usedL.add(p.li);usedI.add(p.item.id);matched.push(p);}
+  const notLogged=STATEMENT.lines.map((l,li)=>({l,li})).filter(x=>!usedL.has(x.li));
+  const notOnStatement=pool.filter(i=>{const d=(i.fields.PurchaseDate||'').slice(0,10);return i.fields.Card===card&&!usedI.has(i.id)&&(!from||d>=from)&&(!to||d<=to);});
+  return{matched,notLogged,notOnStatement};
+}
+function guessSupplier(desc){
+  const d=String(desc||'').toUpperCase();
+  const known=[[/FACEBK|FACEBOOK|META PLATFORMS/,'Meta Platforms'],[/BUNNINGS/,'Bunnings Warehouse'],[/KMART/,'Kmart'],[/GOOGLE/,'Google'],[/CANVA/,'Canva'],[/OFFICEWORKS/,'Officeworks'],[/COLES/,'Coles'],[/WOOLWORTHS/,'Woolworths'],[/QANTAS/,'Qantas'],[/VIRGIN/,'Virgin Australia'],[/UBER/,'Uber'],[/MAILCHIMP/,'Mailchimp'],[/ADOBE/,'Adobe'],[/MICROSOFT/,'Microsoft']];
+  const hit=known.find(([re])=>re.test(d));if(hit)return hit[1];
+  return String(desc||'').replace(/\*.*$/,'').replace(/\b\d+\b.*$/,'').trim().toLowerCase().replace(/\b\w/g,c=>c.toUpperCase());
+}
+function drawMatch(){
+  const box=$('matchBox');
+  if(!STATEMENT||$('aCard').value!==STATEMENT.card){show('matchBox',false);return;}
+  const{matched,notLogged,notOnStatement}=matchStatement();
+  const noReceipt=matched.filter(p=>!hasReceipt(p.item.fields)).length;
+  const rows=[
+    ...STATEMENT.lines.map((l,li)=>{const p=matched.find(m=>m.li===li);
+      if(p){const f=p.item.fields;return{date:l.date,html:`<td class="nowrap">${esc(fmtDate(l.date))}</td><td>${esc(l.description)}</td><td class="num">${money(l.amount)}</td>
+        <td>${esc(f.Title)}, ${esc(venueOf(f))}${p.dd?`<div class="hint">Logged as ${esc(fmtDate(f.PurchaseDate))}</div>`:''}</td>
+        <td class="st ${hasReceipt(f)?'ok':'att'}">${hasReceipt(f)?'Matched':'Matched, receipt missing'}</td>`};}
+      return{date:l.date,html:`<td class="nowrap">${esc(fmtDate(l.date))}</td><td>${esc(l.description)}</td><td class="num">${money(l.amount)}</td>
+        <td><button type="button" class="secondary small" onclick="logFromStatement(${li})">Log it</button></td><td class="st att">Not logged</td>`};}),
+    ...notOnStatement.map(i=>{const f=i.fields;return{date:(f.PurchaseDate||'').slice(0,10),html:`<td class="nowrap">${esc(fmtDate(f.PurchaseDate))}</td><td class="hint">(not on this statement)</td><td class="num">${money(f.Amount)}</td>
+      <td>${esc(f.Title)}, ${esc(venueOf(f))}<div class="hint">${esc(f.Cardholder||'')}</div></td><td class="st att">Not on statement</td>`};}),
+  ].sort((a,b)=>a.date.localeCompare(b.date));
+  const allGood=!notLogged.length&&!notOnStatement.length&&!noReceipt;
+  box.innerHTML=`<div class="todo${allGood?' ok':''}"><h3>Statement check: ${matched.length} of ${STATEMENT.lines.length} charges matched</h3>
+    <p class="hint" style="margin:0 0 var(--space-2)">${allGood?'Every charge is logged with a receipt, and nothing extra is logged.':[notLogged.length?`${notLogged.length} charge${notLogged.length===1?' is':'s are'} on the statement but not logged`:'',noReceipt?`${noReceipt} matched purchase${noReceipt===1?' has':'s have'} no receipt`:'',notOnStatement.length?`${notOnStatement.length} logged purchase${notOnStatement.length===1?' is':'s are'} not on this statement`:''].filter(Boolean).join(' · ')+'.'}</p>
+    <div class="scroll"><table class="sheet mtable"><thead><tr><th>Date</th><th>On the statement</th><th class="num">Amount</th><th>In the log</th><th>Check</th></tr></thead><tbody>${rows.map(r=>`<tr>${r.html}</tr>`).join('')}</tbody></table></div></div>`;
+  show('matchBox');
+}
+// Open the log form filled in from a statement line; the person adds the receipt, business and purpose.
+function logFromStatement(li){
+  const l=STATEMENT.lines[li];
+  go('');newEntry();
+  $('date').value=l.date;$('date').dataset.touched='1';
+  $('supplier').value=guessSupplier(l.description);
+  $('amount').value=Number(l.amount).toFixed(2);autoGst();
+  if([...$('card').options].some(o=>o.value===STATEMENT.card)){$('card').value=STATEMENT.card;show('newCard',false);}
+  else{const m=STATEMENT.card.match(/^(\w+) ending (\d{4})$/);if(m){$('card').value='__new';show('newCard');$('cardType').value=m[1];$('cardLast4').value=m[2];}}
+  formMsg(`<strong>From the statement</strong>${esc(l.description)}, ${money(l.amount)} on ${esc(fmtDate(l.date))}. Add the receipt, business, category and purpose, and check the GST.`,'info');
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+function demoStatement(){
+  return{isStatement:true,issuer:'Amex',statementDate:'2026-11-30',cardLastDigits:'31006',cardholder:'Preview User',totalNewCharges:'444.59',skipped:0,lines:[
+    {date:'2026-11-12',description:'FACEBK *9JFDPE6YW4 DUBLIN',amount:'85.00',isCredit:false},
+    {date:'2026-11-17',description:'FACEBK *V3BB8C2PB4 DUBLIN',amount:'94.60',isCredit:false},
+    {date:'2026-11-16',description:'BPAY PAYMENT-THANK YOU',amount:'397.79',isCredit:true},
+    {date:'2026-11-20',description:'BUNNINGS WAREHOUSE 2445 BAYSWATER',amount:'200.00',isCredit:false},
+    {date:'2026-11-23',description:'FACEBK *CDJRCG6PB4 DUBLIN',amount:'64.99',isCredit:false}]};
+}
+
 async function markSent(){
   const items=accRows().filter(i=>i.fields.Status!==SENT);
   if(!items.length)return accMsg('Everything on this form is already marked as sent.','info');
