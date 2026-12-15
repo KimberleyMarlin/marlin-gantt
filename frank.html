@@ -118,6 +118,8 @@
   .recon .v.att{color:var(--attention)}
   .recon .v.pos{color:var(--positive)}
   .actions{display:flex;flex-wrap:wrap;gap:var(--space-2);margin:var(--space-4) 0}
+  .emailrow{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--space-2);margin:0 0 var(--space-4)}
+  .emailrow>div{flex:1 1 240px;max-width:360px}
   .sheet td.no{color:var(--attention);font-weight:700}
   .auto{background:var(--positive-tint)!important}
   #readNote{color:var(--ink-brand);font-weight:600}
@@ -398,8 +400,12 @@
       <button type="button" class="secondary" onclick="downloadXlsx()">Download Excel form</button>
       <button type="button" class="secondary" onclick="markSent()">Mark as sent to accounts</button>
     </div>
+    <div class="emailrow">
+      <div><label for="aEmailTo">Accounts email</label><input id="aEmailTo" type="email" placeholder="sarah@marlingroup.com.au" autocomplete="email"></div>
+      <button type="button" id="aEmailBtn" onclick="emailForm()">Email to accounts</button>
+    </div>
     <div id="accMsg"></div>
-    <p class="hint">Copy rows gives just the purchase lines, in the form's column order: paste them into the first purchase row of the reconciliation form. Download Excel form gives the whole form, filled in.</p>
+    <p class="hint">Email to accounts sends the filled-in Excel form as an attachment, with a link to each receipt, from your own Outlook, then marks the purchases as sent. Copy rows gives just the purchase lines, in the form's column order: paste them into the first purchase row of the reconciliation form. Download Excel form gives the whole form, filled in.</p>
 
     <h2>Cards</h2>
     <p class="hint" style="margin-top:0">Each company card and who holds it. Frank picks your own card when you log a purchase, and puts the cardholder's name and position on that card's accounts form.</p>
@@ -941,6 +947,7 @@ function wireUpload(){
   const emailUi=()=>{show('bEmailTo',$('bEmail').checked);show('bEmailHint',$('bEmail').checked);};emailUi();
   $('bEmail').addEventListener('change',()=>{localStorage.setItem('frank.emailAccounts',$('bEmail').checked?'1':'0');emailUi();});
   $('bEmailTo').addEventListener('change',()=>localStorage.setItem('frank.accountsEmail',$('bEmailTo').value.trim()));
+  $('aEmailTo').value=localStorage.getItem('frank.accountsEmail')||'';
   ['activity','eActivity','linkSel'].forEach(id=>$(id+'Q').addEventListener('input',()=>{const el=$(id);fillActivities(el,el.dataset.biz,el.dataset.date,el.value);}));
   $('bPicker').addEventListener('change',e=>{addBulkFiles([...e.target.files]);e.target.value='';});
   const bd=$('bDrop');
@@ -1651,7 +1658,12 @@ function downloadCsv(){
 function loadScript(src){return new Promise((ok,bad)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>bad(new Error('Could not load '+src));document.head.appendChild(s);});}
 // The whole reconciliation form, laid out like accounts' "Marlin American Express Statement of Account".
 async function downloadXlsx(){
-  try{
+  try{saveBlob(new Blob([await buildXlsx()],{type:XLSX_TYPE}),fileBase()+'.xlsx');}
+  catch(e){accMsg('Could not make the Excel file: '+esc(e.message),'err');}
+}
+const XLSX_TYPE='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+async function buildXlsx(){
+  {
     if(typeof ExcelJS==='undefined')await loadScript('https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js');
     const items=accRows(),rows=items.map(i=>formRow(i.fields)),h=accHead(items);
     const wb=new ExcelJS.Workbook(),ws=wb.addWorksheet('Sheet1',{pageSetup:{orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0}});
@@ -1691,9 +1703,55 @@ async function downloadXlsx(){
     ws.mergeCells(`I${a}:L${a+5}`);ws.getCell(`I${a}`).alignment={wrapText:true,vertical:'top'};
     ws.getCell(`B${a+3}`).value='Must be sent to accounts within 7 days after receiving statement';ws.getCell(`B${a+3}`).font={...font,italic:true};
     VENUES.forEach((v,n)=>{ws.getCell(`B${listTop+n}`).value=v==='Other'?'Other - ':v;ws.getCell(`B${listTop+n}`).font={...font,color:{argb:'FF5F6B7A'}};});
-    const buf=await wb.xlsx.writeBuffer();
-    saveBlob(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),fileBase()+'.xlsx');
-  }catch(e){accMsg('Could not make the Excel file: '+esc(e.message),'err');}
+    return await wb.xlsx.writeBuffer();
+  }
+}
+// Sends the filled-in form to accounts as an Excel attachment, with links to each receipt, then marks the purchases as sent.
+async function emailForm(){
+  const to=$('aEmailTo').value.trim();
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to))return accMsg('Enter the accounts email address first.','err');
+  localStorage.setItem('frank.accountsEmail',to);
+  const items=accRows(),rows=items.map(i=>formRow(i.fields)),h=accHead(items);
+  if(!rows.length)return accMsg('There are no purchases on this form to send.','err');
+  const total=rows.reduce((t,r)=>t+r.inc,0),gst=rows.reduce((t,r)=>t+r.gst,0),st=parseMoney($('aStatement').value);
+  const bal=$('aStatement').value&&!isNaN(st)?Math.round((st-total)*100)/100:null,missing=rows.filter(r=>r.attached==='No').length;
+  const btn=$('aEmailBtn');btn.disabled=true;btn.textContent='Sending…';
+  try{
+    const buf=await buildXlsx(),name=fileBase()+'.xlsx';
+    let b64='';const bytes=new Uint8Array(buf);for(let i=0;i<bytes.length;i+=0x8000)b64+=String.fromCharCode(...bytes.subarray(i,i+0x8000));b64=btoa(b64);
+    const me=PROFILE.displayName||account?.name||'';
+    const subject=`Card reconciliation: ${h.card||'card'}${h.date?`, statement ${fmtDate(h.date)}`:''}, ${money(total)}`;
+    const cell='style="padding:4px 10px 4px 0;border-bottom:1px solid #d9dee5;text-align:left"';
+    const balText=bal===null?'':Math.abs(bal)<0.005?'It balances with the statement.':`It is ${money(Math.abs(bal))} ${bal>0?'under':'over'} the statement total of ${money(st)}.`;
+    const html=`<div style="font-family:'Work Sans',Arial,sans-serif;font-size:14px;color:#14416d">
+<p>Hi,</p>
+<p>Attached is the reconciliation form for ${esc(h.name||'the card')}${h.position?` (${esc(h.position)})`:''}, ${esc(h.card)}${h.date?`, statement dated ${esc(fmtDate(h.date))}`:''}.</p>
+<p>${rows.length} purchase${rows.length===1?'':'s'}, ${money(total)} including GST of ${money(gst)}. ${esc(balText)}${missing?` ${missing} receipt${missing===1?' is':'s are'} still to come.`:''}</p>
+<table style="border-collapse:collapse;font-size:13px"><tr><th ${cell}>Date</th><th ${cell}>Supplier</th><th ${cell}>Business</th><th ${cell}>Total</th><th ${cell}>GST</th><th ${cell}>Receipt</th></tr>
+${items.map((i,n)=>{const r=rows[n],url=hasReceipt(i.fields)&&i.fields.ReceiptLink!=="#"?i.fields.ReceiptLink:"";return`<tr><td ${cell}>${esc(fmtDate(r.date))}</td><td ${cell}>${esc(r.supplier)}</td><td ${cell}>${esc(r.business)}</td><td ${cell}>${money(r.inc)}</td><td ${cell}>${money(r.gst)}</td><td ${cell}>${r.attached==='Yes'?(url?`<a href="${esc(url)}">Open</a>`:'Yes'):'To come'}</td></tr>`;}).join('')}
+</table>
+<p>Everything is also in Frank: <a href="${FRANK_URL}#accounts">${FRANK_URL}#accounts</a></p>
+<p>${esc(me)}</p></div>`;
+    if(DEMO){accMsg(`<strong>Email to ${esc(to)}</strong>In preview mode nothing is sent. Subject: ${esc(subject)}. Attachment: ${esc(name)}.`);}
+    else{
+      const t=await mailToken();
+      const res=await fetch(GRAPH+'/me/sendMail',{method:'POST',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},
+        body:JSON.stringify({message:{subject,body:{contentType:'HTML',content:html},toRecipients:[{emailAddress:{address:to}}],
+          attachments:[{'@odata.type':'#microsoft.graph.fileAttachment',name,contentType:XLSX_TYPE,contentBytes:b64}]},saveToSentItems:true})});
+      if(!res.ok)throw new Error(`${res.status}: ${(await res.text()).slice(0,200)}`);
+    }
+    const label=`${$('aCard').value||'Card'} statement ${fmtDate($('aTo').value)}`;
+    for(const i of items.filter(i=>i.fields.Status!==SENT)){
+      const fields={Status:SENT,StatementPeriod:label};
+      if(DEMO)Object.assign(i.fields,fields);
+      else await graph(`/sites/${SP_SITE}/lists/${listId}/items/${i.id}/fields`,{method:'PATCH',body:JSON.stringify(fields)});
+    }
+    if(!DEMO){await loadAll();accMsg(`<strong>Emailed ${esc(to)}</strong>With the Excel form attached and a link to each receipt. It's in your Sent Items, and the purchases are marked as sent to accounts.`);}
+    else drawAccounts(),accMsg(`<strong>Email to ${esc(to)}</strong>In preview mode nothing is sent. Subject: ${esc(subject)}. Attachment: ${esc(name)}. The purchases are marked as sent.`);
+  }catch(e){
+    console.warn('Email form:',e);
+    if(e.message!=='Redirecting to sign in')accMsg(`<strong>The email wasn't sent</strong>${/admin|consent|AADSTS65001|AADSTS90094/i.test(e.message)?'Your Microsoft 365 administrator needs to allow Frank to send email. ':esc(e.message)+'. '}You can still use Download Excel form and attach it to an email yourself.`,'err');
+  }finally{btn.disabled=false;btn.textContent='Email to accounts';}
 }
 // ═══ Statement upload and matching (step 4) ═══
 // A statement comes in as a PDF (read by the statement reader in azure/photo-tagger) or as the CSV

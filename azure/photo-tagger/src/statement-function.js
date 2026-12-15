@@ -27,12 +27,13 @@ app.http('read-statement', {
 
     let response;
     try {
-      response = await anthropic().beta.messages.create({
+      // Streamed: a long statement at high effort can take a while, and the SDK expects streaming for large max_tokens.
+      response = await anthropic().beta.messages.stream({
         model: STATEMENT_MODEL,
-        max_tokens: 16000,
+        max_tokens: 32000,
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
-        output_config: { effort: 'medium', format: { type: 'json_schema', schema: STATEMENT_SCHEMA } },
+        output_config: { effort: 'high', format: { type: 'json_schema', schema: STATEMENT_SCHEMA } },
         system: STATEMENT_SYSTEM_PROMPT,
         messages: [{
           role: 'user',
@@ -41,7 +42,7 @@ app.http('read-statement', {
             { type: 'text', text: 'Read this card statement.' },
           ],
         }],
-      });
+      }).finalMessage();
     } catch (error) {
       if (error instanceof Anthropic.BadRequestError) {
         context.error(`Anthropic rejected the statement: ${error.message}`);
