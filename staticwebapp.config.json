@@ -52,6 +52,18 @@
       "statusCode": 404
     },
     {
+      "route": "/node_modules/*",
+      "statusCode": 404
+    },
+    {
+      "route": "/package.json",
+      "statusCode": 404
+    },
+    {
+      "route": "/package-lock.json",
+      "statusCode": 404
+    },
+    {
       "route": "/*",
       "allowedRoles": [
         "authenticated"

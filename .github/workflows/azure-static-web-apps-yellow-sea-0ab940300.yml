@@ -44,6 +44,9 @@ jobs:
           api_location: "" # Api source code path - optional
           output_location: "." # Built app content directory - optional
           github_id_token: ${{ steps.idtoken.outputs.result }}
+          # The OS is plain HTML: nothing to build. Without this, the package.json that the
+          # "Install OIDC Client" step leaves in the workspace makes Oryx look for a build script and fail.
+          skip_app_build: true
           ###### End of Repository/Build Configurations ######
 
   close_pull_request_job:
