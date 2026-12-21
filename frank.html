@@ -516,7 +516,9 @@ const SP_SITE='marlingroupaus.sharepoint.com,9932d19c-c701-44f9-9aa6-f6e64e2be3e
 const SCOPES=['User.Read','Sites.ReadWrite.All'];
 // Asked for only when someone first emails accounts from Frank; the email goes from their own mailbox.
 const MAIL_SCOPES=['Mail.Send'];
-const FRANK_URL='https://kimberleymarlin.github.io/marlin-gantt/frank.html';
+// Frank's own address, used in emails to accounts. Taken from wherever Frank is running (GitHub
+// Pages today, Azure Static Web Apps after the move), so the links never point at an old host.
+const FRANK_URL=window.location.origin+window.location.pathname.replace(/[^/]*$/,'')+'frank.html';
 const LOG_LIST_NAME='Frank Finance Log';
 // Who holds each company card. Created when the first card is saved.
 const CARDS_LIST_NAME='Frank Cards';
