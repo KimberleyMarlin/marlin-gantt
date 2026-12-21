@@ -933,6 +933,7 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
     <button class="sb-item" data-p="ticketing" onclick="nav(this)"><span class="ico">▭</span>Ticketing</button>
     <button class="sb-item" data-p="specials" onclick="nav(this)"><span class="ico">✧</span>Specials</button>
     <button class="sb-item" data-p="social" onclick="nav(this)"><span class="ico">◇</span>Social</button>
+    <button class="sb-item" data-p="content" onclick="nav(this)" style="display:none"><span class="ico">▶</span>Content Studio</button>
     <div class="sb-sec">Business</div>
     <button class="sb-item" data-p="crm" onclick="nav(this)"><span class="ico">◉</span>Contacts &amp; Mailing</button>
     <button class="sb-item" data-p="venues" onclick="nav(this)"><span class="ico">◎</span>Venues</button>
@@ -2043,6 +2044,15 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
     </div>
   </div>
 
+  <!-- CONTENT STUDIO (feature switch 'contentStudio') -->
+  <div class="panel" id="p-content">
+    <div class="ph">
+      <div><div class="ph-eye">Programs</div><div class="ph-title">Content <em>Studio</em></div><div class="ph-sub">Plan short videos that get people commenting: the brief, three hooks, the shot list, the caption and the auto-DM reply, then track them from idea to posted.</div></div>
+      <div class="ph-right"><button class="tb-btn p" onclick="csNew()">＋ New video</button><button class="tb-btn" onclick="loadContentStudio(true).then(renderContentStudio)" title="Reload">↻</button></div>
+    </div>
+    <div class="ca"><div id="contentStudioBody"></div></div>
+  </div>
+
   <!-- APPEARANCE -->
   <div class="panel" id="p-features">
     <div class="ph">
@@ -2904,6 +2914,9 @@ const LIST_IDS={
   // Social Calendar — one row per planned post (Facebook / Instagram / Google). Created by hand in
   // SharePoint; columns are listed in docs/SOCIAL_CALENDAR.md. GUID supplied by Kimberley, 18 Nov 2026.
   socialPosts:'0e78c896-ee5b-4936-9e27-8081432370d4',
+  // Content Studio: one row per planned short video. Found by name ("Content Studio") once Kimberley
+  // creates it from the Content Studio page; until then plans stay in the browser.
+  contentStudio:null,
 };
 
 // ═══ Project workspaces — foundations (docs/PROJECTS_AND_TASKS_ARCHITECTURE.md, PR 1) ═══
@@ -2919,6 +2932,7 @@ function projectWorkspacesOn(){return featureOn('projectWorkspaces');}
 // SharePoint permissions still protect the data itself.
 const FEATURES=[
   {key:'projectWorkspaces',label:'Project board',description:'Projects as tabs you flip through like workbook sheets, each with Item · Dependant on · Action · Assignee · Priority · Due Date.'},
+  {key:'contentStudio',label:'Content Studio',description:'Plans short videos in the comment-keyword style: brief, three hooks, shot list, caption and auto-DM reply (written with Claude or from a template), a board from Idea to Posted, and comments per 1,000 views to see what works.'},
 ];
 const FEATURE_ROLES=['management','design','ops','venue','general'];
 let FEATURE_SWITCHES={};          // key -> {everyone,roles,users}
@@ -2936,6 +2950,12 @@ function featureOn(key){
   if(typeof currentRole!=='undefined'&&v.roles.includes(currentRole))return true;
   const email=String(typeof currentUserEmail!=='undefined'?currentUserEmail||'':'').toLowerCase();
   return !!email&&v.users.includes(email);
+}
+// Sidebar buttons for switched features: shown only to people the switch is on for. Runs after the
+// role UI and again once the switches have loaded.
+function applyFeatureNav(){
+  const btn=document.querySelector('.sb-item[data-p="content"]');
+  if(btn)btn.style.display=canAccessPanel('content')?'':'none';
 }
 function featureAudience(key){
   const v=featureSetting(key);
@@ -3497,6 +3517,7 @@ function applyRoleUI(){
     if(schemaBtn)schemaBtn.style.display='none';
   }
   if(!canAccessPanel('features'))document.querySelector('.sb-item[data-p="features"]')?.style.setProperty('display','none');
+  applyFeatureNav();
   // Hide approve buttons for non-approvers
   if(!config.canApprove){
     document.querySelectorAll('[id^="approveBtn-"]').forEach(b=>b.style.display='none');
@@ -5659,6 +5680,7 @@ async function loadAll(){
   await resolveHubUserPrefsList();
   await loadHubUserPrefs();
   await loadFeatureSwitches();
+  applyFeatureNav();
   ACTIVITIES_LOADED_AT=new Date();
   if(!isPreviewMode)loadMetaSnapshot(true); // not awaited: activity pages show Meta totals once it lands
   SPONSORSHIPS=[...STATIC_SPONSORSHIPS];
@@ -7056,7 +7078,7 @@ function populateAssignDropdowns(){
 }
 
 // ═══════════════════════════════════════
-const PANEL_TITLES={overview:'Dashboard <em>Overview</em>',gantt:'Event <em>Schedule</em>',crossvenue:'Cross-Venue <em>Overview</em>',pipeline:'Campaign <em>Pipeline</em>',calendar:'Activity <em>Calendar</em>',campaigns:'Activity <em>Overview</em>',activitydetail:'Activity <em>Detail</em>',artwork:'<em>Artwork</em>',mywork:'My <em>Work</em>',loaded:'Loaded <em>Rewards</em>',crm:'Mailing <em>CRM</em>',ticketing:'Ticketing <em>Dashboard</em>',design:'Team <em>Queues</em>',workload:'Team <em>Workload</em>',social:'Social <em>Calendar</em>',budget:'Finance',mktreport:'Marketing <em>Report</em>',venues:'Venue <em>Overview</em>',sponsorships:'Sponsorships <em>&amp; Agreements</em>',specials:'Specials <em>&amp; Offers</em>',mytasks:'Shared <em>Work Setup</em>',personaltasks:'Personal <em>Tasks</em>',schema:'Admin &amp; <em>Schema</em>',appearance:'<em>Appearance</em>',features:'Feature <em>Switches</em>',operations:'<em>Oversight</em>',projects:'<em>Projects</em>',approvals:'<em>Submissions</em>',inbox:'Your <em>Inbox</em>',notifications:'Notifications',submit:'Submit <em>something</em>',venuemonth:'Venue <em>Monthly</em>',ideas:'Activation <em>Library</em>',drivesearch:'Drive <em>Search</em>',phototagging:'Photo <em>Tagging</em>'};
+const PANEL_TITLES={overview:'Dashboard <em>Overview</em>',gantt:'Event <em>Schedule</em>',crossvenue:'Cross-Venue <em>Overview</em>',pipeline:'Campaign <em>Pipeline</em>',calendar:'Activity <em>Calendar</em>',campaigns:'Activity <em>Overview</em>',activitydetail:'Activity <em>Detail</em>',artwork:'<em>Artwork</em>',mywork:'My <em>Work</em>',loaded:'Loaded <em>Rewards</em>',crm:'Mailing <em>CRM</em>',ticketing:'Ticketing <em>Dashboard</em>',design:'Team <em>Queues</em>',workload:'Team <em>Workload</em>',social:'Social <em>Calendar</em>',budget:'Finance',mktreport:'Marketing <em>Report</em>',venues:'Venue <em>Overview</em>',sponsorships:'Sponsorships <em>&amp; Agreements</em>',specials:'Specials <em>&amp; Offers</em>',mytasks:'Shared <em>Work Setup</em>',personaltasks:'Personal <em>Tasks</em>',schema:'Admin &amp; <em>Schema</em>',appearance:'<em>Appearance</em>',features:'Feature <em>Switches</em>',operations:'<em>Oversight</em>',projects:'<em>Projects</em>',approvals:'<em>Submissions</em>',inbox:'Your <em>Inbox</em>',notifications:'Notifications',submit:'Submit <em>something</em>',venuemonth:'Venue <em>Monthly</em>',ideas:'Activation <em>Library</em>',drivesearch:'Drive <em>Search</em>',phototagging:'Photo <em>Tagging</em>',content:'Content <em>Studio</em>'};
 
 function nav(btn){
   if(!isAuthed){signIn();return;}
@@ -7082,6 +7104,7 @@ function canAccessPanel(id){
   if(id==='personaltasks')return canAccessPrivatePersonalTasks();
   if(id==='schema'||id==='appearance'||id==='features')return isPreviewMode||currentRole==='admin';
   if(id==='crm')return canAccessMailing();
+  if(id==='content'&&!featureOn('contentStudio'))return false;
   return !rolePermissions().hidePanels.includes(id);
 }
 function canEditCampaigns(){return !!rolePermissions().canEdit;}
@@ -7112,7 +7135,7 @@ function showPanel(id){
   if(id!=='calendar'){Object.values(SCHEDULE_SUBPANELS).forEach(pid=>{const sp=document.getElementById(pid);if(sp)sp.style.display='none';});}
   // Activities consolidation: Pipeline is a sub-view of 'campaigns' now — hide it when navigating elsewhere.
   if(id!=='campaigns'){const pipePanel=document.getElementById('p-pipeline');if(pipePanel)pipePanel.style.display='none';}
-  const map={mktreport:renderMarketingReport,overview:renderOverview,gantt:renderGantt,crossvenue:renderCrossVenue,pipeline:renderPipeline,calendar:initScheduleView,campaigns:initActivitiesView,artwork:renderArtwork,mywork:renderMyWork,loaded:renderLoaded,crm:renderCRM,ticketing:renderTicketing,design:renderDesign,workload:renderWorkload,social:renderSocial,budget:renderBudget,venues:renderVenues,sponsorships:renderSponsorships,specials:renderSpecials,mytasks:renderMyTasks,personaltasks:renderPersonalTasks,schema:renderSchemaTools,appearance:renderAppearanceSettings,features:renderFeatureSwitches,operations:renderOperationsMap,projects:renderProjects,approvals:renderApprovals,notifications:renderNotifications,inbox:renderInbox,venuemonth:renderVenueMonth,ideas:renderIdeas,submit:()=>{},drivesearch:renderDriveSearch,phototagging:renderPhotoTagging};
+  const map={mktreport:renderMarketingReport,overview:renderOverview,gantt:renderGantt,crossvenue:renderCrossVenue,pipeline:renderPipeline,calendar:initScheduleView,campaigns:initActivitiesView,artwork:renderArtwork,mywork:renderMyWork,loaded:renderLoaded,crm:renderCRM,ticketing:renderTicketing,design:renderDesign,workload:renderWorkload,social:renderSocial,budget:renderBudget,venues:renderVenues,sponsorships:renderSponsorships,specials:renderSpecials,mytasks:renderMyTasks,personaltasks:renderPersonalTasks,schema:renderSchemaTools,appearance:renderAppearanceSettings,features:renderFeatureSwitches,operations:renderOperationsMap,projects:renderProjects,approvals:renderApprovals,notifications:renderNotifications,inbox:renderInbox,venuemonth:renderVenueMonth,ideas:renderIdeas,submit:()=>{},drivesearch:renderDriveSearch,phototagging:renderPhotoTagging,content:renderContentStudio};
   if(map[id])map[id]();
   // Bulletproof: force the content area to have real height regardless of CSS cascade.
   // Skip this for 'campaigns' while its Pipeline sub-view is showing — that block just hid the
@@ -18029,6 +18052,457 @@ async function createHubUserPrefsList(btn){
   const m=document.getElementById('hubUserPrefsMsg');
   if(m){m.textContent=failures.length?`Some steps failed: ${failures.join(' · ')}`:'✓ Hub User Prefs list ready.';m.className=failures.length?'form-msg err':'form-msg ok';}
 }
+// ═══════════════════════════════════════
+// CONTENT STUDIO (feature switch 'contentStudio')
+// Plans short videos in the "comment KEYWORD for the link" style that works on Instagram: a brief,
+// three hooks, a timed shot list with on-screen text, the caption and the auto-DM reply, then a
+// board from Idea to Posted with comments per 1,000 views to see which hooks work.
+// Plans are rows in the "Content Studio" SharePoint list (Title, Venue, Stage, PlanJson, UpdatedAt),
+// found by name. Until Kimberley creates it from this page, plans are kept in this browser only.
+// "Write with Claude" calls the Azure function's /api/content-script (azure/photo-tagger), which
+// holds the Anthropic key; "Draft from template" works without it.
+// ═══════════════════════════════════════
+const CONTENT_SCRIPT_URL=PHOTO_TAGGING_BACKEND_URL?PHOTO_TAGGING_BACKEND_URL.replace(/\/api\/tag-photo$/,'/api/content-script'):'';
+const CS_LIST_NAME='Content Studio';
+const CS_COLUMNS=[
+  {name:'Venue',displayName:'Venue',text:{}},
+  {name:'Stage',displayName:'Stage',text:{}},
+  {name:'PlanJson',displayName:'Plan JSON',text:{allowMultipleLines:true}},
+  {name:'UpdatedAt',displayName:'Updated At',text:{}},
+];
+const CS_STAGES=['Idea','Scripted','Filmed','Ready','Posted'];
+const CS_STAGE_HINT={Idea:'Brief written',Scripted:'Hooks and shots agreed',Filmed:'Clips in the Reels folder',Ready:'Edited and in the Social Calendar',Posted:'Live, results to add'};
+// Keep the keys in step with CONTENT_FORMATS in azure/photo-tagger/src/content.js (a test checks).
+const CS_FORMATS={
+  keyword:{label:'Comment for the link',hint:'Guest problem, the venue as the answer, quick proof, then "comment KEYWORD and we\'ll DM you the link".'},
+  teaser:{label:'Teaser countdown',hint:'Something is coming on a date. Tease it, never show it all, and ask people to comment to be first.'},
+  reveal:{label:'Behind the scenes',hint:'Show how something is made or done, step by step, then offer the recipe, guide or booking link.'},
+};
+const CS_LOCAL_KEY='contentStudioLocal';
+let CS_PIECES=[],CS_STATE={status:'idle',error:'',local:false},csView='board',csEditId=null,csDraft=null;
+
+function csNewId(){return'local-'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);}
+function csKeyword(v){return String(v||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,20);}
+function csListUrl(){return`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${LIST_IDS.contentStudio}/items`;}
+function csReadLocal(){try{const a=JSON.parse(localStorage.getItem(CS_LOCAL_KEY)||'[]');return Array.isArray(a)?a:[];}catch{return[];}}
+function csWriteLocal(list){localStorage.setItem(CS_LOCAL_KEY,JSON.stringify(list));}
+function csBlank(){
+  return{id:'',title:'',venue:'',format:'keyword',activityId:'',activity:'',audience:'',offer:'',keyword:'',reference:'',notes:'',
+    postDate:'',stage:'Idea',hooks:['','',''],hookPick:0,shots:[],caption:'',dmReply:'',audioNote:'',source:'',socialPostId:'',
+    results:{views:'',likes:'',comments:'',saves:'',dms:''}};
+}
+function csFromItem(item){
+  const f=item.fields||{};let plan={};
+  try{plan=JSON.parse(f.PlanJson||'{}')||{};}catch{plan={};}
+  return{...csBlank(),...plan,id:String(item.id),title:f.Title||plan.title||'',venue:f.Venue||plan.venue||'',stage:CS_STAGES.includes(f.Stage)?f.Stage:'Idea',updatedAt:f.UpdatedAt||''};
+}
+
+async function resolveContentStudioList(){
+  if(LIST_IDS.contentStudio||!isAuthed||isPreviewMode)return LIST_IDS.contentStudio||null;
+  try{LIST_IDS.contentStudio=await resolveListIdByName(CS_LIST_NAME,await getToken())||null;}
+  catch(e){console.warn('Content Studio list lookup failed:',e);}
+  return LIST_IDS.contentStudio||null;
+}
+async function loadContentStudio(force){
+  if(CS_STATE.status==='loaded'&&!force)return;
+  CS_STATE={status:'loading',error:'',local:false};
+  try{
+    const listId=await resolveContentStudioList();
+    if(!listId){CS_PIECES=csReadLocal();CS_STATE={status:'loaded',error:'',local:true};return;}
+    const items=await fetchGraphItems(`${csListUrl()}?expand=fields&$top=500`,await getToken());
+    CS_PIECES=items.map(csFromItem);
+    CS_STATE={status:'loaded',error:'',local:false};
+  }catch(e){CS_PIECES=csReadLocal();CS_STATE={status:'loaded',error:e.message,local:true};}
+}
+async function csSave(p){
+  p.updatedAt=new Date().toISOString();
+  p.updatedBy=currentUserEmail||'';
+  if(CS_STATE.local){
+    const list=csReadLocal();
+    if(!p.id)p.id=csNewId();
+    const i=list.findIndex(x=>x.id===p.id);if(i>=0)list[i]=p;else list.unshift(p);
+    csWriteLocal(list);CS_PIECES=list;return p;
+  }
+  const {id,...plan}=p;
+  const fields={Title:(p.title||'Untitled video').slice(0,255),Venue:p.venue||'',Stage:p.stage,PlanJson:JSON.stringify(plan),UpdatedAt:p.updatedAt};
+  const token=await getToken(true);
+  const isNew=!id||id.startsWith('local-');
+  const res=await fetch(isNew?csListUrl():`${csListUrl()}/${id}/fields`,{method:isNew?'POST':'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(isNew?{fields}:fields)});
+  if(!res.ok)throw new Error(graphErrorText(res.status,await res.text().catch(()=>'')));
+  if(isNew)p.id=String((await res.json()).id);
+  const i=CS_PIECES.findIndex(x=>x.id===p.id);if(i>=0)CS_PIECES[i]=p;else CS_PIECES.unshift(p);
+  return p;
+}
+async function csDelete(id){
+  if(CS_STATE.local){const list=csReadLocal().filter(x=>x.id!==id);csWriteLocal(list);CS_PIECES=list;return;}
+  const token=await getToken(true);
+  const res=await fetch(`${csListUrl()}/${id}`,{method:'DELETE',headers:{Authorization:'Bearer '+token}});
+  if(!res.ok&&res.status!==404)throw new Error(graphErrorText(res.status,await res.text().catch(()=>'')));
+  CS_PIECES=CS_PIECES.filter(x=>x.id!==id);
+}
+async function csCreateList(btn){
+  if(!(isPreviewMode||currentRole==='admin'))return;
+  if(!LIST_IDS.contentStudio&&!confirm(`Create the SharePoint list "${CS_LIST_NAME}" with columns ${CS_COLUMNS.map(c=>c.displayName).join(', ')}?\n\nIt holds one row per planned video, so the team shares one board.`))return;
+  btn.disabled=true;btn.textContent='Working…';
+  const failures=[];
+  try{
+    const token=await getToken(true);
+    if(!LIST_IDS.contentStudio){
+      const res=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({displayName:CS_LIST_NAME,list:{template:'genericList'}})});
+      if(!res.ok)throw new Error('Could not create the list: HTTP '+res.status+' '+(await res.text()).substring(0,200));
+      LIST_IDS.contentStudio=(await res.json()).id;
+    }
+    const cols=(await fetchListColumnsRaw(LIST_IDS.contentStudio,token)).map(c=>c.name);
+    for(const def of CS_COLUMNS){
+      if(cols.includes(def.name))continue;
+      const r=await fetch(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${LIST_IDS.contentStudio}/columns`,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(def)});
+      if(!r.ok)failures.push(`${def.displayName}: HTTP ${r.status}`);
+    }
+  }catch(e){failures.push(e.message);}
+  if(failures.length){alert('Some steps failed: '+failures.join(' · '));btn.disabled=false;btn.textContent='Create the Content Studio list';return;}
+  await loadContentStudio(true);renderContentStudio();
+}
+// Moves plans saved in this browser (before the list existed) into the shared list.
+async function csMoveLocal(btn){
+  const local=csReadLocal();if(!local.length||CS_STATE.local)return;
+  btn.disabled=true;btn.textContent='Moving…';
+  const left=[];
+  for(const p of local){try{await csSave({...p,id:''});}catch(e){left.push(p);}}
+  csWriteLocal(left);
+  await loadContentStudio(true);renderContentStudio();
+  if(left.length)alert(`${left.length} plan${left.length===1?'':'s'} could not be moved and stay in this browser.`);
+}
+
+// ── Results: what was typed in, else what the Social publish job read back from Instagram ──
+function csSocialPost(p){return p.socialPostId?(SOCIAL_POSTS||[]).find(x=>x.id===String(p.socialPostId)):null;}
+function csResults(p){
+  const r=p.results||{},ig=csSocialPost(p)?.insights?.instagram||{};
+  const n=v=>v===''||v==null||isNaN(Number(v))?null:Number(v);
+  return{views:n(r.views)??n(ig.views),likes:n(r.likes)??n(ig.likes),comments:n(r.comments)??n(ig.comments),saves:n(r.saves)??n(ig.saves),dms:n(r.dms)};
+}
+function csPer1k(p){const r=csResults(p);return r.views&&r.comments!=null?Math.round(r.comments/r.views*10000)/10:null;}
+
+// ── Template draft: no AI, built from the brief ──
+function csVenueTags(venue){
+  const v=VENUES_DATA.find(x=>x.name===venue);
+  const city=(v?.loc||'').split(' ')[0];
+  const own=venue&&venue!=='All Venues'?'#'+venue.replace(/^The /,'').replace(/[^A-Za-z0-9]/g,'').toLowerCase():'#marlinhospitality';
+  return[own,city?'#'+city.toLowerCase():'',/NT$/.test(v?.loc||'')?'#darwinnt':'#perthisok'].filter(Boolean);
+}
+function csTemplatePlan(p){
+  const vs=shortVenue(p.venue)||'our venues',venue=p.venue&&p.venue!=='All Venues'?p.venue:'our venues';
+  const kw=csKeyword(p.keyword)||csKeyword((p.title||p.activity||'LINK').split(/\s+/)[0])||'LINK';
+  const subject=(p.activity||p.title||'[what it is]').trim();
+  const offer=(p.offer||'the link').trim();
+  const pain=(p.audience||'').trim().replace(/[.?]+$/,'');
+  const when=p.postDate?new Date(p.postDate+'T00:00:00').toLocaleDateString('en-AU',{weekday:'long',day:'numeric',month:'long'}):'[day]';
+  const plans={
+    keyword:{
+      hooks:[pain?`${pain[0].toUpperCase()+pain.slice(1)}?`:`Still sorting ${subject}?`,`This is your sign: ${subject} at ${vs}.`,`Comment ${kw} and we'll send you ${offer}.`],
+      shots:[
+        {seconds:'0-2',shot:'Close-up of the moment that shows the problem or the best bite or pour. Start mid-action.',onScreen:pain?pain.slice(0,40)+'?':`Still sorting ${subject}?`},
+        {seconds:'2-5',shot:`Wide of the room at ${venue}, busy and well lit.`,onScreen:'Sorted.'},
+        {seconds:'5-9',shot:'Three fast cuts on the beat: the food, the drinks, guests enjoying it.',onScreen:subject.slice(0,40)},
+        {seconds:'9-12',shot:'A staff member to camera, or hands doing the thing.',onScreen:offer.slice(0,40)},
+        {seconds:'12-15',shot:'The sign or the bar, holding still for the end card.',onScreen:`Comment ${kw}`},
+      ],
+      caption:`${pain?pain[0].toUpperCase()+pain.slice(1)+'?':subject}\n\n${subject} at ${venue}.${p.notes?'\n'+p.notes.trim():''}\n\nComment ${kw} and we'll DM you ${offer}.\n\n${csVenueTags(p.venue).join(' ')}`,
+    },
+    teaser:{
+      hooks:[`Something new is coming to ${vs}.`,`Mark ${when} in your calendar.`,`Comment ${kw} to be first to know.`],
+      shots:[
+        {seconds:'0-2',shot:'Tight close-up that hints without showing: hands, a glass, a covered plate.',onScreen:'Coming soon'},
+        {seconds:'2-6',shot:'Three teasing cuts, each cut away before the full reveal.',onScreen:when},
+        {seconds:'6-10',shot:`The team getting ${venue} ready.`,onScreen:'You will want in'},
+        {seconds:'10-15',shot:'Lights down or doors closing, then the end card.',onScreen:`Comment ${kw}`},
+      ],
+      caption:`Something new is coming to ${venue} on ${when}.${p.notes?'\n'+p.notes.trim():''}\n\nComment ${kw} and we'll send you ${offer} before anyone else.\n\n${csVenueTags(p.venue).join(' ')}`,
+    },
+    reveal:{
+      hooks:[`How we make ${subject}.`,`You've ordered it. Here's how it's made.`,`Three steps to ${subject}.`],
+      shots:[
+        {seconds:'0-2',shot:'The finished thing, hero shot, slow push in.',onScreen:`How we make ${subject}`.slice(0,40)},
+        {seconds:'2-5',shot:'Step one, overhead, hands only.',onScreen:'Step 1'},
+        {seconds:'5-8',shot:'Step two, close-up with sound.',onScreen:'Step 2'},
+        {seconds:'8-11',shot:'Step three, the finishing touch.',onScreen:'Step 3'},
+        {seconds:'11-15',shot:'It goes out to a guest, then the end card.',onScreen:`Comment ${kw}`},
+      ],
+      caption:`How we make ${subject} at ${venue}.${p.notes?'\n'+p.notes.trim():''}\n\nComment ${kw} and we'll DM you ${offer}.\n\n${csVenueTags(p.venue).join(' ')}`,
+    },
+  };
+  const t=plans[p.format]||plans.keyword;
+  return{...t,keyword:kw,dmReply:`Thanks for commenting. Here's ${offer}: [LINK]\n\nSee you at ${vs}.`,audioNote:'Upbeat trending sound, a cut on every beat, on-screen text for every shot (most people watch muted).'};
+}
+
+// ── Rendering ──
+async function renderContentStudio(){
+  const el=document.getElementById('contentStudioBody');if(!el)return;
+  if(!featureOn('contentStudio')){el.innerHTML='';return;}
+  if(CS_STATE.status!=='loaded'){el.innerHTML='<div class="loading"><div class="spinner"></div></div>';await loadContentStudio();}
+  if(CS_PIECES.some(p=>p.socialPostId)&&SOCIAL_STATE.status==='idle'&&LIST_IDS.socialPosts&&isAuthed&&!isPreviewMode){
+    loadSocialPosts().then(()=>{if(csView==='board'&&SOCIAL_STATE.status==='loaded')renderContentStudio();});
+  }
+  if(csView==='edit'&&csDraft){el.innerHTML=csEditorHtml();return;}
+  el.innerHTML=csSetupHtml()+csStatsHtml()+csFormulaHtml()+csBoardHtml()+csTopHtml();
+}
+function csSetupHtml(){
+  const admin=isPreviewMode||currentRole==='admin';
+  const localCount=csReadLocal().length;
+  if(CS_STATE.local){
+    return`<div class="card" style="margin-bottom:14px;background:var(--cream-100)"><div class="card-body" style="padding:12px 16px;font-size:13px;line-height:1.5">
+      ${CS_STATE.error?`<div class="form-msg err" style="margin-bottom:6px">Could not reach the Content Studio list: ${escapeAttr(CS_STATE.error)}</div>`:''}
+      <strong>Plans are saved in this browser only</strong> until the shared <strong>${CS_LIST_NAME}</strong> list exists on the Marketing site.
+      ${admin&&!isPreviewMode?`<div style="margin-top:8px"><button class="btn btn-p" onclick="csCreateList(this)">Create the Content Studio list</button></div>`:admin?'':' Ask Kimberley to create it.'}
+    </div></div>`;
+  }
+  return localCount?`<div class="card" style="margin-bottom:14px"><div class="card-body" style="padding:12px 16px;font-size:13px">${localCount} plan${localCount===1?' is':'s are'} still saved in this browser from before the shared list existed. <button class="btn btn-s" style="margin-left:8px" onclick="csMoveLocal(this)">Move to the shared list</button></div></div>`:'';
+}
+function csStatsHtml(){
+  const inProg=CS_PIECES.filter(p=>p.stage!=='Posted'&&p.stage!=='Ready').length;
+  const ready=CS_PIECES.filter(p=>p.stage==='Ready').length;
+  const cutoff=Date.now()-30*864e5;
+  const posted=CS_PIECES.filter(p=>p.stage==='Posted'&&(!p.postDate||new Date(p.postDate+'T00:00:00').getTime()>=cutoff)).length;
+  const rates=CS_PIECES.filter(p=>p.stage==='Posted').map(csPer1k).filter(v=>v!=null);
+  const avg=rates.length?(Math.round(rates.reduce((a,b)=>a+b,0)/rates.length*10)/10).toFixed(1):'–';
+  return`<div class="stats">
+    <div class="stat"><div class="stat-n">${inProg}</div><div class="stat-l">In progress</div></div>
+    <div class="stat"><div class="stat-n">${ready}</div><div class="stat-l">Ready to post</div></div>
+    <div class="stat"><div class="stat-n">${posted}</div><div class="stat-l">Posted, last 30 days</div></div>
+    <div class="stat" title="Comments per 1,000 views across posted videos with results. The comment keyword is what drives reach, so this is the number to grow."><div class="stat-n">${avg}</div><div class="stat-l">Comments per 1k views</div></div>
+  </div>`;
+}
+function csFormulaHtml(){
+  const steps=[['Hook','0–2 s','Name a guest\'s problem or a surprising fact. Start mid-action.'],['Reveal','2–5 s','The venue or the thing is the answer.'],['Proof','5–12 s','Two to four fast cuts: food, drinks, people, staff.'],['Comment keyword','12–15 s','"Comment XMAS and we\'ll DM you the menu." One short word.'],['Auto-DM','After','Every comment gets the link by DM (ManyChat or similar on the account). Comments push the reel to more people.']];
+  return`<details class="card" style="margin-bottom:14px"><summary class="card-h" style="cursor:pointer;list-style:none"><span class="card-title">The formula behind the viral reels</span><span class="u-meta">Show</span></summary>
+    <div class="card-body" style="padding:12px 16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--space-3)">
+      ${steps.map(([h,t,d],i)=>`<div style="border-top:4px solid var(--navy-900);padding-top:8px"><div class="form-label">${i+1}. ${h} · ${t}</div><div style="font-size:12px;margin-top:4px;line-height:1.5">${d}</div></div>`).join('')}
+    </div>
+    <div class="u-meta" style="padding:0 16px 12px">Copy the structure, never another creator's footage, audio or wording. Text on screen carries the story because most people watch muted.</div></details>`;
+}
+function csCardHtml(p){
+  const fmt=CS_FORMATS[p.format]?.label||'';
+  const kw=csKeyword(p.keyword);
+  const rate=csPer1k(p);
+  const i=CS_STAGES.indexOf(p.stage);
+  return`<div class="card" style="margin-bottom:8px;cursor:pointer" onclick="csOpen('${escapeAttr(p.id)}')"><div class="card-body" style="padding:10px 12px">
+    <div style="font-weight:700;font-size:13px;color:var(--ink-brand);margin-bottom:4px">${escapeAttr(p.title||'Untitled video')}</div>
+    <div class="u-meta" style="font-size:11px">${escapeAttr(shortVenue(p.venue)||'No venue')} · ${escapeAttr(fmt)}${p.postDate?' · '+escapeAttr(new Date(p.postDate+'T00:00:00').toLocaleDateString('en-AU',{day:'numeric',month:'short'})):''}</div>
+    <div style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap">
+      ${kw?`<span style="font-size:10px;font-weight:800;letter-spacing:.04em;padding:2px 6px;border-radius:var(--radius-sm);background:var(--mist-500);color:var(--ink-brand)">${escapeAttr(kw)}</span>`:''}
+      ${p.source==='claude'?'<span class="u-meta" style="font-size:10px">Written with Claude</span>':''}
+      ${rate!=null?`<span style="font-size:11px;font-weight:700;color:var(--ink-brand)">${rate} comments / 1k views</span>`:''}
+      <span style="margin-left:auto;display:flex;gap:4px">
+        ${i>0?`<button class="btn btn-s" style="font-size:10px;padding:2px 7px;min-height:0;height:22px" title="Move back to ${CS_STAGES[i-1]}" onclick="event.stopPropagation();csMove('${escapeAttr(p.id)}',-1)">←</button>`:''}
+        ${i<CS_STAGES.length-1?`<button class="btn btn-s" style="font-size:10px;padding:2px 7px;min-height:0;height:22px" title="Move on to ${CS_STAGES[i+1]}" onclick="event.stopPropagation();csMove('${escapeAttr(p.id)}',1)">→</button>`:''}
+      </span>
+    </div></div></div>`;
+}
+function csBoardHtml(){
+  return`<div style="display:grid;grid-template-columns:repeat(5,minmax(200px,1fr));gap:var(--space-3);overflow-x:auto;margin-bottom:16px">
+    ${CS_STAGES.map(s=>{
+      const items=CS_PIECES.filter(p=>p.stage===s).sort((a,b)=>String(a.postDate||'9999').localeCompare(String(b.postDate||'9999')));
+      return`<div style="background:var(--surface-alt);border:1px solid var(--line);border-radius:var(--radius-sm);padding:10px;min-height:160px">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:2px"><span class="form-label" style="font-size:11px;color:var(--ink-brand)">${s}</span><span class="u-meta">${items.length}</span></div>
+        <div class="u-meta" style="font-size:11px;margin-bottom:8px">${CS_STAGE_HINT[s]}</div>
+        ${items.map(csCardHtml).join('')||'<div class="u-meta" style="font-size:11px">Nothing here yet.</div>'}
+      </div>`;}).join('')}
+  </div>`;
+}
+function csTopHtml(){
+  const rows=CS_PIECES.filter(p=>p.stage==='Posted').map(p=>({p,r:csResults(p),rate:csPer1k(p)})).filter(x=>x.r.views).sort((a,b)=>(b.rate??-1)-(a.rate??-1)).slice(0,10);
+  if(!rows.length)return`<div class="u-meta">Once videos are posted, add their views and comments (or link them to the Social Calendar, which reads Instagram results automatically) and the best hooks show here.</div>`;
+  const fmt=v=>v==null?'–':Number(v).toLocaleString('en-AU');
+  return`<div class="card"><div class="card-h"><span class="card-title">What's working</span><span class="u-meta">Posted videos, most comments per 1,000 views first</span></div>
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">
+    <thead><tr style="background:var(--navy-900);color:var(--white)">${['Video','Venue','Hook used','Keyword','Views','Comments','Per 1k views','Saves','DMs sent'].map((h,i)=>`<th style="text-align:${i>3?'right':'left'};padding:7px 10px;font-weight:800">${h}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(({p,r,rate})=>`<tr style="border-bottom:1px solid var(--line);cursor:pointer" onclick="csOpen('${escapeAttr(p.id)}')">
+      <td style="padding:7px 10px;font-weight:700;color:var(--ink-brand)">${escapeAttr(p.title||'Untitled')}</td>
+      <td style="padding:7px 10px">${escapeAttr(shortVenue(p.venue))}</td>
+      <td style="padding:7px 10px">${escapeAttr((p.hooks||[])[p.hookPick||0]||'')}</td>
+      <td style="padding:7px 10px">${escapeAttr(csKeyword(p.keyword))}</td>
+      <td style="padding:7px 10px;text-align:right">${fmt(r.views)}</td><td style="padding:7px 10px;text-align:right">${fmt(r.comments)}</td>
+      <td style="padding:7px 10px;text-align:right;font-weight:800;color:var(--ink-brand)">${rate==null?'–':rate.toFixed(1)}</td>
+      <td style="padding:7px 10px;text-align:right">${fmt(r.saves)}</td><td style="padding:7px 10px;text-align:right">${fmt(r.dms)}</td></tr>`).join('')}</tbody></table></div></div>`;
+}
+
+// ── Editor ──
+function csActivityOptions(sel){
+  const today=new Date().toISOString().slice(0,10);
+  const list=(EVENTS||[]).filter(e=>(e.end||e.start||'')>=today).sort((a,b)=>String(a.start).localeCompare(String(b.start))).slice(0,120);
+  return`<option value="">None</option>`+list.map(e=>`<option value="${escapeAttr(e.id)}" ${String(e.id)===String(sel)?'selected':''}>${escapeAttr(e.title)} · ${escapeAttr(shortVenue(e.venue))} · ${escapeAttr(e.start||'')}</option>`).join('');
+}
+function csEditorHtml(){
+  const p=csDraft,isNew=!p.id;
+  const venues=Object.keys(SOCIAL_ACCOUNTS);
+  const inp=(id,val,ph='')=>`<input class="form-input" id="${id}" value="${escapeAttr(val)}" placeholder="${escapeAttr(ph)}">`;
+  const ta=(id,val,rows,ph='')=>`<textarea class="form-textarea" id="${id}" rows="${rows}" placeholder="${escapeAttr(ph)}">${escapeAttr(val)}</textarea>`;
+  const field=(label,html,hint='')=>`<div style="margin-bottom:10px"><div class="form-label" style="margin-bottom:4px">${label}</div>${html}${hint?`<div class="u-meta" style="font-size:11px;margin-top:3px">${hint}</div>`:''}</div>`;
+  const shots=p.shots.length?p.shots:[{seconds:'',shot:'',onScreen:''}];
+  const linked=csSocialPost(p);
+  const res=p.results||{};
+  return`<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+      <button class="btn btn-s" onclick="csBack()">← Board</button>
+      <span style="font-weight:800;color:var(--ink-brand);font-size:15px">${isNew?'New video plan':escapeAttr(p.title||'Untitled video')}</span>
+      <span style="margin-left:auto;display:flex;gap:8px;align-items:center">
+        <select class="form-select" id="csStage" style="width:auto">${CS_STAGES.map(s=>`<option ${s===p.stage?'selected':''}>${s}</option>`).join('')}</select>
+        <button class="btn btn-p" onclick="csSaveDraft(this)">Save</button>
+      </span>
+    </div>
+    <div id="csMsg" class="form-msg" style="margin-bottom:8px"></div>
+    <div style="display:grid;grid-template-columns:minmax(280px,1fr) minmax(320px,1.4fr);gap:var(--space-4);align-items:start">
+      <div class="card"><div class="card-h"><span class="card-title">1. Brief</span></div><div class="card-body" style="padding:14px 16px">
+        ${field('Working title',inp('csTitle',p.title,'Christmas lunch for big groups'))}
+        ${field('Venue',`<select class="form-select" id="csVenue"><option value="">Choose…</option>${venues.map(v=>`<option ${v===p.venue?'selected':''}>${escapeAttr(v)}</option>`).join('')}</select>`)}
+        ${field('Format',`<select class="form-select" id="csFormat" onchange="document.getElementById('csFormatHint').textContent=CS_FORMATS[this.value].hint">${Object.entries(CS_FORMATS).map(([k,f])=>`<option value="${k}" ${k===p.format?'selected':''}>${f.label}</option>`).join('')}</select><div class="u-meta" id="csFormatHint" style="font-size:11px;margin-top:3px">${escapeAttr(CS_FORMATS[p.format]?.hint||'')}</div>`)}
+        ${field('From an Activity',`<select class="form-select" id="csActivityId" onchange="csPickActivity(this.value)">${csActivityOptions(p.activityId)}</select>`,'Optional. Fills in the venue, subject and date.')}
+        ${field('What it\'s about',inp('csActivity',p.activity,'Christmas Day lunch, four courses'))}
+        ${field('Who it\'s for, and their problem',ta('csAudience',p.audience,2,'Trying to book Christmas lunch for 12 people'),'This becomes the hook. Say it the way a guest would.')}
+        ${field('What we send people who comment',inp('csOffer',p.offer,'the Christmas menu and booking link'))}
+        ${field('Comment keyword',inp('csKeyword',p.keyword,'XMAS'),'One short word. It is what people type, so make it easy.')}
+        ${field('Reference reel',ta('csReference',p.reference,2,'Link to a reel you liked, and what made it work'),'For structure only. Claude can\'t watch it, so describe what happens.')}
+        ${field('Notes',ta('csNotes',p.notes,2,'Prices, dates, anything that must be said'))}
+        ${field('Planned post date',`<input type="date" class="form-input" id="csPostDate" value="${escapeAttr(p.postDate)}">`)}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+          <button class="btn btn-p" onclick="csWrite(this)" ${CONTENT_SCRIPT_URL?'':'disabled title="Needs the Azure function (see azure/photo-tagger/README.md)"'}>Write with Claude</button>
+          <button class="btn btn-s" onclick="csTemplate()">Draft from template</button>
+        </div>
+        <div class="u-meta" style="font-size:11px;margin-top:6px">Both fill in the plan on the right and replace what is there. Nothing is saved until you press Save.</div>
+      </div></div>
+      <div class="card"><div class="card-h"><span class="card-title">2. Plan</span>${p.source?`<span class="u-meta">${p.source==='claude'?'Written with Claude':'From template'}, edit freely</span>`:''}</div><div class="card-body" style="padding:14px 16px">
+        <div class="form-label" style="margin-bottom:4px">Hooks: pick one to film</div>
+        ${[0,1,2].map(i=>`<label style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><input type="radio" name="csHookPick" value="${i}" ${i===(p.hookPick||0)?'checked':''}><input class="form-input" id="csHook${i}" value="${escapeAttr((p.hooks||[])[i]||'')}" placeholder="Hook ${i+1}"></label>`).join('')}
+        <div class="form-label" style="margin:12px 0 4px">Shot list</div>
+        <table style="width:100%;border-collapse:collapse;font-size:12px" id="csShots">
+          <thead><tr style="background:var(--navy-900);color:var(--white)"><th style="padding:5px 6px;text-align:left;width:60px">Secs</th><th style="padding:5px 6px;text-align:left">What to film</th><th style="padding:5px 6px;text-align:left;width:32%">On-screen text</th><th style="width:28px"></th></tr></thead>
+          <tbody>${shots.map((s,i)=>`<tr data-shot><td style="padding:3px"><input class="form-input" style="padding:5px" data-f="seconds" value="${escapeAttr(s.seconds)}"></td><td style="padding:3px"><input class="form-input" style="padding:5px" data-f="shot" value="${escapeAttr(s.shot)}"></td><td style="padding:3px"><input class="form-input" style="padding:5px" data-f="onScreen" value="${escapeAttr(s.onScreen)}"></td><td><button class="btn btn-s" style="padding:2px 6px;font-size:10px" title="Remove this shot" onclick="this.closest('tr').remove()">✕</button></td></tr>`).join('')}</tbody>
+        </table>
+        <button class="btn btn-s" style="font-size:11px;margin-top:6px" onclick="csAddShot()">＋ Shot</button>
+        <div style="margin-top:12px">${field('Caption',ta('csCaption',p.caption,6))}</div>
+        ${field('Auto-DM reply',ta('csDm',p.dmReply,3),'Paste into ManyChat (or your comment-to-DM tool) with the keyword. Put the real link where [LINK] is.')}
+        ${field('Sound and pace',inp('csAudio',p.audioNote))}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:10px">
+          <button class="btn btn-s" onclick="csCopyScript(this)">Copy script</button>
+          ${linked?`<button class="btn btn-s" onclick="navTo('social');setTimeout(()=>openSocialEdit('${escapeAttr(linked.id)}'),300)">Open in Social Calendar</button>`
+            :p.socialPostId?`<span class="u-meta">In the Social Calendar</span>`
+            :`<button class="btn btn-s" onclick="csToSocial(this)" ${LIST_IDS.socialPosts?'':'disabled'}>Send to Social Calendar</button>`}
+          ${!isNew?`<button class="btn btn-s" style="margin-left:auto;color:var(--attention)" onclick="csRemove()">Delete</button>`:''}
+        </div>
+      </div></div>
+    </div>
+    <div class="card" style="margin-top:14px"><div class="card-h"><span class="card-title">3. Results</span><span class="u-meta">${linked?.insights?.instagram?'Blank boxes use what Instagram reported to the Social Calendar':'Add once it has been up for a few days'}</span></div>
+      <div class="card-body" style="padding:12px 16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:var(--space-3)">
+        ${[['views','Views'],['likes','Likes'],['comments','Comments'],['saves','Saves'],['dms','DMs sent']].map(([k,l])=>`<div><div class="form-label" style="margin-bottom:4px">${l}</div><input type="number" min="0" class="form-input" id="csRes_${k}" value="${escapeAttr(res[k]??'')}" placeholder="${escapeAttr(linked?.insights?.instagram?.[k]??'')}"></div>`).join('')}
+      </div></div>`;
+}
+function csReadForm(){
+  const p=csDraft,v=id=>document.getElementById(id)?.value??'';
+  p.title=v('csTitle').trim();p.venue=v('csVenue');p.format=v('csFormat')||'keyword';p.activityId=v('csActivityId');
+  p.activity=v('csActivity').trim();p.audience=v('csAudience').trim();p.offer=v('csOffer').trim();p.keyword=csKeyword(v('csKeyword'));
+  p.reference=v('csReference').trim();p.notes=v('csNotes').trim();p.postDate=v('csPostDate');p.stage=v('csStage')||p.stage;
+  p.hooks=[0,1,2].map(i=>v('csHook'+i).trim());
+  p.hookPick=Number(document.querySelector('input[name="csHookPick"]:checked')?.value||0);
+  p.shots=[...document.querySelectorAll('#csShots tr[data-shot]')].map(tr=>({seconds:tr.querySelector('[data-f="seconds"]').value.trim(),shot:tr.querySelector('[data-f="shot"]').value.trim(),onScreen:tr.querySelector('[data-f="onScreen"]').value.trim()})).filter(s=>s.shot||s.onScreen);
+  p.caption=v('csCaption');p.dmReply=v('csDm');p.audioNote=v('csAudio').trim();
+  p.results={views:v('csRes_views'),likes:v('csRes_likes'),comments:v('csRes_comments'),saves:v('csRes_saves'),dms:v('csRes_dms')};
+  return p;
+}
+function csMsg(text,ok){const m=document.getElementById('csMsg');if(m){m.textContent=text;m.className='form-msg '+(ok?'ok':'err');}}
+function csNew(){csDraft=csBlank();csEditId=null;csView='edit';renderContentStudio();}
+function csOpen(id){const p=CS_PIECES.find(x=>x.id===id);if(!p)return;csDraft=JSON.parse(JSON.stringify(p));csEditId=id;csView='edit';renderContentStudio();}
+function csBack(){csView='board';csDraft=null;csEditId=null;renderContentStudio();}
+function csAddShot(){
+  const tb=document.querySelector('#csShots tbody');if(!tb)return;
+  const tr=document.createElement('tr');tr.setAttribute('data-shot','');
+  tr.innerHTML=`<td style="padding:3px"><input class="form-input" style="padding:5px" data-f="seconds"></td><td style="padding:3px"><input class="form-input" style="padding:5px" data-f="shot"></td><td style="padding:3px"><input class="form-input" style="padding:5px" data-f="onScreen"></td><td><button class="btn btn-s" style="padding:2px 6px;font-size:10px" title="Remove this shot" onclick="this.closest('tr').remove()">✕</button></td>`;
+  tb.appendChild(tr);
+}
+function csPickActivity(id){
+  const ev=(EVENTS||[]).find(e=>String(e.id)===String(id));if(!ev)return;
+  const set=(fid,val,onlyEmpty)=>{const el=document.getElementById(fid);if(el&&val&&(!onlyEmpty||!el.value))el.value=val;};
+  set('csTitle',ev.title,true);set('csVenue',ev.venue);
+  set('csActivity',[ev.title,(ev.tagline||ev.keyMessage||'').trim()].filter(Boolean).join(': '));
+  set('csPostDate',ev.start?socAddDays(ev.start,-7)<socToday()?socToday():socAddDays(ev.start,-7):'',true);
+  set('csKeyword',csKeyword(String(ev.title||'').split(/\s+/).find(w=>w.length>3)||''),true);
+  set('csOffer',ev.ticketUrl?'the ticket link':ev.bookingUrl?'the booking link':'',true);
+}
+function csApplyPlan(plan,source){
+  const p=csReadForm();
+  p.hooks=[0,1,2].map(i=>plan.hooks?.[i]||'');p.hookPick=0;
+  p.shots=plan.shots||[];p.caption=plan.caption||'';p.dmReply=plan.dmReply||'';p.audioNote=plan.audioNote||'';
+  if(plan.keyword&&!p.keyword)p.keyword=plan.keyword;
+  p.source=source;if(p.stage==='Idea')p.stage='Scripted';
+  renderContentStudio();
+}
+function csTemplate(){const p=csReadForm();if(!p.venue)return csMsg('Choose a venue first.');csApplyPlan(csTemplatePlan(p),'template');csMsg('Drafted from the template. Edit it, then Save.',true);}
+async function csWrite(btn){
+  const p=csReadForm();
+  if(!p.venue)return csMsg('Choose a venue first.');
+  if(!p.audience&&!p.activity)return csMsg('Say what the video is about or who it is for.');
+  if(!CONTENT_SCRIPT_URL)return csMsg('Writing with Claude needs the Azure function. Use the template draft for now.');
+  btn.disabled=true;const was=btn.textContent;btn.textContent='Claude is writing…';
+  try{
+    const token=await getToken();
+    const res=await fetch(CONTENT_SCRIPT_URL,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+      body:JSON.stringify({format:p.format,venue:p.venue,activity:p.activity||p.title,audience:p.audience,offer:p.offer,keyword:p.keyword,reference:p.reference,notes:p.notes})});
+    if(res.status===404)throw new Error('The script writer is not deployed yet. Redeploy the Azure function (azure/photo-tagger/README.md), or use the template draft.');
+    const body=await res.json().catch(()=>({}));
+    if(!res.ok)throw new Error(body.error||'HTTP '+res.status);
+    csApplyPlan(body,'claude');csMsg('Written with Claude. Edit it, then Save.',true);
+  }catch(e){
+    const msg=/Failed to fetch/i.test(e.message)?'Could not reach the script writer. It may not be deployed yet, or this site is not in its CORS list.':e.message;
+    csMsg(msg);btn.disabled=false;btn.textContent=was;
+  }
+}
+async function csSaveDraft(btn){
+  const p=csReadForm();
+  if(!p.title&&!p.activity)return csMsg('Give it a working title first.');
+  if(!p.title)p.title=p.activity.slice(0,80);
+  btn.disabled=true;
+  try{const saved=await csSave(p);csDraft=JSON.parse(JSON.stringify(saved));csEditId=saved.id;renderContentStudio();csMsg('✓ Saved.',true);}
+  catch(e){csMsg('Could not save: '+e.message);btn.disabled=false;}
+}
+async function csMove(id,dir){
+  const p=CS_PIECES.find(x=>x.id===id);if(!p)return;
+  const i=CS_STAGES.indexOf(p.stage)+dir;if(i<0||i>=CS_STAGES.length)return;
+  const prev=p.stage;p.stage=CS_STAGES[i];
+  try{await csSave(p);}catch(e){p.stage=prev;alert('Could not move this plan: '+e.message);}
+  renderContentStudio();
+}
+async function csRemove(){
+  if(!csDraft?.id||!confirm(`Delete "${csDraft.title||'this plan'}"? This can't be undone.`))return;
+  try{await csDelete(csDraft.id);csBack();}catch(e){csMsg('Could not delete: '+e.message);}
+}
+function csScriptText(p){
+  const hook=(p.hooks||[])[p.hookPick||0]||'';
+  return[`${p.title} (${shortVenue(p.venue)||p.venue})`,`Format: ${CS_FORMATS[p.format]?.label||''}`,p.keyword?`Keyword: ${p.keyword}`:'',p.postDate?`Post: ${p.postDate}`:'','',
+    `HOOK: ${hook}`,'',
+    'SHOTS',...(p.shots||[]).map(s=>`${s.seconds||'?'}s  ${s.shot}${s.onScreen?`  [Text: ${s.onScreen}]`:''}`),'',
+    p.audioNote?`SOUND: ${p.audioNote}\n`:'',
+    'CAPTION',p.caption,'','AUTO-DM REPLY',p.dmReply].filter(l=>l!==null&&l!==undefined).join('\n');
+}
+async function csCopyScript(btn){
+  const p=csReadForm();
+  try{await navigator.clipboard.writeText(csScriptText(p));btn.textContent='✓ Copied';setTimeout(()=>{btn.textContent='Copy script';},1500);}
+  catch{csMsg('Could not copy. Select the text and copy it by hand.');}
+}
+async function csToSocial(btn){
+  const p=csReadForm();
+  if(!LIST_IDS.socialPosts)return csMsg('The Social Calendar is not set up yet.');
+  if(!p.venue)return csMsg('Choose a venue first.');
+  if(!p.caption.trim())return csMsg('Write the caption first (Write with Claude or Draft from template).');
+  btn.disabled=true;
+  try{
+    const date=p.postDate||socAddDays(socToday(),7);
+    const created=await socWrite('POST',socListUrl(),{Title:`Reel · ${p.title||p.activity}`.slice(0,255),...(p.activityId?{ActivityId:String(p.activityId)}:{}),Venue:p.venue,Platforms:'Facebook;Instagram',PostType:'Reel',Step:'reel',
+      PublishAt:new Date(`${date}T${SOCIAL_DEFAULT_TIME.Reel}:00`).toISOString(),Caption:p.caption,Status:'Draft',CaptionEdited:true,
+      Notes:`From Content Studio.${p.keyword?` Comment keyword ${p.keyword}: set up the auto-DM reply before this goes live.`:''} Attach the edited video from Reels.`});
+    p.socialPostId=String(created?.id||'');
+    const saved=await csSave(p);csDraft=JSON.parse(JSON.stringify(saved));
+    if(SOCIAL_STATE.status==='loaded')await loadSocialPosts(true);
+    renderContentStudio();csMsg('✓ Draft reel added to the Social Calendar. Attach the video there when it is edited.',true);
+  }catch(e){csMsg('Could not add it to the Social Calendar: '+e.message);btn.disabled=false;}
+}
+
 async function loadFeatureSwitches(force){
   if(FEATURE_SWITCHES_LOADED&&!force)return;
   FEATURE_SWITCHES_LOADED=true;

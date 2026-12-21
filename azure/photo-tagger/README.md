@@ -4,6 +4,7 @@ One Function App with two endpoints, sharing the Anthropic key and the Marlin si
 
 - `POST /api/tag-photo`: Photo Tagging in the OS (below).
 - `POST /api/read-receipt`: auto-reads receipts in Frank Finance (`frank.html`), see "Receipt reader" at the end.
+- `POST /api/content-script`: writes a short video plan (three hooks, shot list, caption, auto-DM reply) for the OS's Content Studio (`src/content.js`, medium effort). Optional `CONTENT_ALLOWED_USERS` allow-list, like the others. The OS finds it from `PHOTO_TAGGING_BACKEND_URL`, so it switches on with the next deploy.
 - `POST /api/read-statement`: reads a card statement PDF into its date, card digits, total and charge lines, for Frank's statement check (`src/statement.js`, medium effort). Same sign-in check and `RECEIPT_ALLOWED_USERS` list; Frank finds it from `RECEIPT_READER_URL`.
 
 Tags photos in the SharePoint **Digital Media** library with Claude, for the OS's Photo Tagging page.
@@ -32,6 +33,7 @@ The tag word list is in `src/vocabulary.js`. Edit it and redeploy to change tags
 | `ALLOWED_TENANT_ID` | `cafae2a4-6902-432a-9d2f-914bf980f181` (Marlin's Microsoft tenant) |
 | `ALLOWED_DRIVE_ID` | Optional. Defaults to the Digital Media library. |
 | `RECEIPT_ALLOWED_USERS` | Optional. Comma-separated sign-in emails allowed to use receipt reading. Blank = anyone in the tenant. |
+| `CONTENT_ALLOWED_USERS` | Optional. Comma-separated sign-in emails allowed to use Write with Claude in Content Studio. Blank = anyone in the tenant. |
 | `ALLOWED_USERS` | Optional. Comma-separated Marlin sign-in emails allowed to AI-tag (e.g. just Kim's for the demo). Blank = anyone in the tenant. |
 
 CORS (Function App → API → CORS): add only the OS's own origin, e.g. `https://<name>.github.io`.

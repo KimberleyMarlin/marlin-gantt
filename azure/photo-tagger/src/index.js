@@ -1,6 +1,7 @@
 import { app } from '@azure/functions';
 import './receipt-function.js';
 import './statement-function.js';
+import './content-function.js';
 import Anthropic from '@anthropic-ai/sdk';
 import { modelFor, MODEL, TAG_SCHEMA, SYSTEM_PROMPT, tagsString, tenantOf, userOf, userAllowed, buildUserPrompt } from './tagger.js';
 

@@ -30,3 +30,4 @@ From 7 Dec 2026, Kim wants every change to appear for her first and stay hidden 
 | Key | Feature | Default |
 |---|---|---|
 | `projectWorkspaces` | Project board (tabs per project, Excel-style task grid) | Only Kim |
+| `contentStudio` | Content Studio: plan comment-keyword short videos, written with Claude or from a template, tracked from idea to posted (see `docs/CONTENT_STUDIO.md`) | Only Kim |
