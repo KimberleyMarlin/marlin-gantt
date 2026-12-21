@@ -18,14 +18,20 @@
       Object.keys(themeOverrides).forEach(function(k){document.documentElement.style.setProperty('--'+k,themeOverrides[k]);});
     }
   }catch(e){}
-  function load(src,cb,fb){var s=document.createElement('script');s.src=src;s.onload=function(){if(cb)cb();};s.onerror=function(){if(fb)load(fb,cb,null);};document.head.appendChild(s);}
+  // Third-party libraries are pinned to an exact version AND an integrity hash (SRI): if a CDN ever
+  // serves different bytes, the browser refuses to run them. The OS signs in with access to every
+  // SharePoint site the user can open, so a tampered library must never run. To upgrade a library,
+  // change the version and recompute its hash (openssl dgst -sha384 -binary file | openssl base64 -A).
+  function load(src,cb,fb,sri){var s=document.createElement('script');s.src=src;if(sri){s.integrity=sri;s.crossOrigin='anonymous';}s.onload=function(){if(cb)cb();};s.onerror=function(){if(fb)load(fb,cb,null,sri);};document.head.appendChild(s);}
+  window._loadScript=load;
   window._msalReady=false;
   window._xlsxReady=false;
   window._gsiReady=false;
-  load('https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js',function(){window._msalReady=true;},'https://unpkg.com/@azure/msal-browser@2.38.3/lib/msal-browser.min.js');
-  load('https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js',null,null);
-  load('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',function(){window._xlsxReady=true;},'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');
-  load('https://accounts.google.com/gsi/client',function(){window._gsiReady=true;},null);
+  load('https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.3/lib/msal-browser.min.js',function(){window._msalReady=true;},'https://unpkg.com/@azure/msal-browser@2.38.3/lib/msal-browser.min.js','sha384-OJTwghM0Gh3Zc+gmd6l0lz1pFw9KuHHq0mSEZgmQEKgMnuSWWDb3bU9KzuD7w2hU');
+  load('https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js',null,null,'sha384-dug+JxfBvklEQdJ4AYuBBAIScUz0bVN73xpy273gcAwHjb3qI0fXmuYNaNfdyYJG');
+  load('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',function(){window._xlsxReady=true;},'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js','sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw');
+  // Google's sign-in script is unversioned (Google changes it in place), so it can't carry an
+  // integrity hash. It's loaded only when someone actually connects Google Drive (connectGoogleDrive).
 })();
 </script>
 <style>
@@ -2111,7 +2117,7 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
     <div class="ca">
       <div id="driveSearchNotConfigured" style="display:none;background:var(--gold-bg);border:1px solid #dccea5;border-radius:var(--r);padding:11px 13px;margin-bottom:12px;font-size:12px;color:var(--text2);line-height:1.5"><strong>Google Drive isn't connected yet.</strong> This needs a Google Cloud OAuth Client ID set in the code (GOOGLE_CLIENT_ID) before it can be used.</div>
       <div id="driveSearchConnectWrap" style="display:none">
-        <button class="btn btn-p" id="driveConnectBtn" onclick="connectGoogleDrive()">Connect Google Drive</button>
+        <button class="btn btn-p" id="driveConnectBtn" onpointerenter="preloadGoogleSignIn()" onfocus="preloadGoogleSignIn()" onclick="connectGoogleDrive()">Connect Google Drive</button>
         <div id="driveSearchMsg" class="form-msg"></div>
       </div>
       <div id="driveSearchWrap" style="display:none">
@@ -7135,10 +7141,21 @@ function renderDriveSearch(){
   else{connectWrap.style.display='';searchWrap.style.display='none';}
 }
 
+// Starts loading Google's sign-in script when the pointer reaches the Connect button, so it's usually
+// ready by the click (the popup must open from the click itself, or the browser blocks it).
+function preloadGoogleSignIn(){
+  if(window._gsiReady||window._gsiLoading)return;
+  window._gsiLoading=true;
+  window._loadScript('https://accounts.google.com/gsi/client',function(){window._gsiReady=true;window._gsiLoading=false;},null,null);
+}
 function connectGoogleDrive(){
   const msg=document.getElementById('driveSearchMsg');
   if(!window._gsiReady||!window.google?.accounts?.oauth2){
-    msg.textContent='Still loading Google sign-in — try again in a moment.';msg.className='form-msg err';return;
+    if(!window._gsiLoading){
+      window._gsiLoading=true;
+      window._loadScript('https://accounts.google.com/gsi/client',function(){window._gsiReady=true;window._gsiLoading=false;const m=document.getElementById('driveSearchMsg');if(m){m.textContent='Google sign-in is ready. Click Connect Google Drive again.';m.className='form-msg ok';}},null,null);
+    }
+    msg.textContent='Loading Google sign-in…';msg.className='form-msg';return;
   }
   if(!googleTokenClient){
     googleTokenClient=google.accounts.oauth2.initTokenClient({
@@ -7964,7 +7981,7 @@ async function ptDownloadPicks(){
   if(picks.length>80){msg.textContent='Up to 80 photos in one zip: pick fewer, or download in batches.';return;}
   btn.disabled=true;
   try{
-    if(typeof JSZip==='undefined')await new Promise((ok,bad)=>{const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';sc.onload=ok;sc.onerror=()=>bad(new Error('Could not load the zip tool'));document.head.appendChild(sc);});
+    if(typeof JSZip==='undefined')await new Promise((ok,bad)=>{const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';sc.integrity='sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG';sc.crossOrigin='anonymous';sc.onload=ok;sc.onerror=()=>bad(new Error('Could not load the zip tool'));document.head.appendChild(sc);});
     const token=await getToken(),zip=new JSZip(),used=new Set();let done=0;const failed=[];
     for(const p of picks){
       msg.textContent=`Downloading ${done+1} of ${picks.length}…`;
