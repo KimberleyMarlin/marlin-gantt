@@ -2704,6 +2704,7 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
         <button class="tb-btn" onclick="vmPrev()">←</button>
         <span id="vmLabel" style="font-size:13px;font-weight:600;min-width:120px;text-align:center"></span>
         <button class="tb-btn" onclick="vmNext()">→</button>
+        <button class="tb-btn" id="vmPlanBtn" style="display:none" onclick="openMonthlyPlan()">+ Monthly plan checklist</button>
       </div>
     </div>
     <div style="padding:10px 20px 0;display:flex;gap:8px;flex-wrap:wrap">
@@ -2847,6 +2848,25 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
   </div>
 </div>
 
+<div class="overlay" id="monthlyPlanOv" onmousedown="overlayMouseDown(event)" onclick="if(event.target===this&&_overlayMouseDownOnBackdrop)closeMonthlyPlan()">
+  <div class="popup" style="max-width:680px">
+    <div class="pop-h"><div class="pop-title">Monthly plan checklist</div><button class="pop-close" onclick="closeMonthlyPlan()">✕</button></div>
+    <div class="pop-body">
+      <div class="form-notice">Seven planning tasks for one venue and month, created in Tasks &amp; Job Tickets. Untick anything not needed and adjust owners or due dates. Results are measured in bookings, enquiries and ticket sales, not likes or reach.</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin:10px 0">
+        <div><label class="form-label" for="mpVenue">Venue</label><select class="form-select" id="mpVenue" onchange="renderMonthlyPlanRows()"></select></div>
+        <div><label class="form-label" for="mpMonth">Month</label><input class="form-input" type="month" id="mpMonth" onchange="renderMonthlyPlanRows()"></div>
+      </div>
+      <div id="monthlyPlanMsg" class="form-msg"></div>
+      <div id="monthlyPlanRows"></div>
+      <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+        <button class="btn btn-p" id="monthlyPlanCreateBtn" onclick="createMonthlyPlan()">Create tasks</button>
+        <button class="btn btn-s" onclick="closeMonthlyPlan()">Cancel</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- POPUP -->
 <div class="overlay" id="evOv" onmousedown="overlayMouseDown(event)" onclick="if(event.target===this&&_overlayMouseDownOnBackdrop)closePop()">
   <div class="popup">
@@ -2919,6 +2939,7 @@ function projectWorkspacesOn(){return featureOn('projectWorkspaces');}
 // {"everyone":false,"roles":[],"users":[]}. This controls what appears, not who may read data:
 // SharePoint permissions still protect the data itself.
 const FEATURES=[
+  {key:'monthlyPlan',label:'Monthly venue plan checklist',description:'Venue Monthly → "+ Monthly plan checklist": creates the seven monthly planning tasks (priorities, facts sign-off, deadlines, channel plan, phone test, reviews, results and lessons) for a venue and month.'},
   {key:'teamRoster',label:'Team roster',description:'Admin & Schema → Team roster: who has which Hub role, finance and mailing access, kept in SharePoint instead of the code. Only admins can save it.'},
   {key:'projectWorkspaces',label:'Project board',description:'Projects as tabs you flip through like workbook sheets, each with Item · Dependant on · Action · Assignee · Priority · Due Date.'},
 ];
@@ -6500,10 +6521,103 @@ function pickVmVenue(el){document.querySelectorAll('#vmVenueChips .chip').forEac
 
 const OWNED_VENUES=['The Left Bank','The Ravenswood','Whitfords Brewing Co','Hotel Darwin','Beerland Brewing'];
 const ALL_VENUES_VM=[...OWNED_VENUES,'Mustang Bar'];
+
+// ═══ Monthly venue plan checklist (feature switch 'monthlyPlan') ═══
+// One set of planning tasks per venue per month, in Tasks & Job Tickets. Due dates are counted from
+// the month being planned: planning happens the week before it starts, results are recorded just
+// after it ends. Titles carry a "[Monthly plan · venue · month]" prefix so a second run for the same
+// venue and month is spotted and those rows are unticked rather than duplicated.
+const MONTHLY_PLAN_TEMPLATE=[
+  {title:'Agree 3–4 trading priorities and confirmed events',taskType:'General',assignKey:'marketing',priority:'High',due:(s,e)=>addDaysLocal(s,-7),
+    details:'What does the venue need this month (quiet midweek, functions, new menu, entertainment, accommodation)? Write down 3–4 priorities, each with a clear purpose. Everything planned below should serve one of them.'},
+  {title:'Confirm offers, trading hours, booking details and approval owner',taskType:'Admin',assignKey:'ops',priority:'High',due:(s,e)=>addDaysLocal(s,-5),
+    details:'One named person signs off anything that goes stale: hours, prices, booking and ticket links. A correct, clear post beats a beautiful one with a wrong link or time.'},
+  {title:'Map artwork, copy and ticket-link deadlines',taskType:'General',assignKey:'marketing',priority:'Medium',due:(s,e)=>addDaysLocal(s,-4),
+    details:'Put the dates artwork, copy and ticket links are needed into the calendar, working back from each activity.'},
+  {title:'Plan organic social, paid promotion and EDM',taskType:'Social Post',assignKey:'marketing',priority:'Medium',due:(s,e)=>addDaysLocal(s,-3),
+    details:'Plan each channel only where it fits a priority. Every post or ad has one clear next step: book a table, enquire about a function, or buy a ticket.'},
+  {title:'Test booking and enquiry paths on a phone',taskType:'Web Update',assignKey:'web',priority:'High',due:(s,e)=>addDaysLocal(s,-1),
+    details:'On a phone, follow each promotion through to the booking, enquiry or ticket page. Fix broken or slow links before anything goes live.'},
+  {title:'Review online reviews and feedback; raise recurring issues privately',taskType:'General',assignKey:'marketing',priority:'Medium',due:(s,e)=>addDaysLocal(s,14),
+    details:'Check listings, opening hours and recent reviews. Note recurring issues for management to look at, and agree who drafts and who approves replies.'},
+  {title:'Record results and lessons for next month',taskType:'General',assignKey:'marketing',priority:'Medium',due:(s,e)=>addDaysLocal(e,3),
+    details:'Record bookings, genuine enquiries, ticket sales and feedback, kept separate from likes and reach. Do not credit one campaign without evidence. Carry the lessons into next month’s priorities.'},
+];
+function addDaysLocal(d,n){const x=new Date(d);x.setDate(x.getDate()+n);return x;}
+function monthlyPlanPrefix(venue,y,m){return`[Monthly plan · ${venue} · ${new Date(y,m,1).toLocaleDateString('en-AU',{month:'short',year:'numeric'})}]`;}
+function openMonthlyPlan(){
+  if(!featureOn('monthlyPlan')||!canEditCampaigns())return;
+  const vSel=document.getElementById('mpVenue');
+  vSel.innerHTML=ALL_VENUES_VM.map(v=>`<option ${v===vmVenue?'selected':''}>${escapeAttr(v)}</option>`).join('');
+  document.getElementById('mpMonth').value=`${vmYear}-${String(vmMonth+1).padStart(2,'0')}`;
+  document.getElementById('monthlyPlanCreateBtn').disabled=false;
+  renderMonthlyPlanRows();
+  document.getElementById('monthlyPlanOv').classList.add('show');
+}
+function closeMonthlyPlan(){document.getElementById('monthlyPlanOv').classList.remove('show');}
+function renderMonthlyPlanRows(){
+  const venue=document.getElementById('mpVenue').value;
+  const [y,mo]=(document.getElementById('mpMonth').value||'').split('-').map(Number);
+  const msg=document.getElementById('monthlyPlanMsg');msg.textContent='';msg.className='form-msg';
+  if(!venue||!y||!mo){document.getElementById('monthlyPlanRows').innerHTML='';return;}
+  const start=new Date(y,mo-1,1),end=new Date(y,mo,0);
+  const prefix=monthlyPlanPrefix(venue,y,mo-1);
+  const existing=new Set((MY_TASKS||[]).map(t=>String(t.title||'')).filter(t=>t.startsWith(prefix)));
+  const people=authorisedAssignableUsers();
+  document.getElementById('monthlyPlanRows').innerHTML=MONTHLY_PLAN_TEMPLATE.map((t,i)=>{
+    const done=existing.has(`${prefix} ${t.title}`);
+    const owner=ROLE_EMAILS[t.assignKey]||'';
+    return`<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)" data-mp-row="${i}" ${done?'data-created="1"':''}>
+      <input type="checkbox" ${done?'disabled':'checked'} style="flex-shrink:0" aria-label="Create: ${escapeAttr(t.title)}">
+      <div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:500">${escapeAttr(t.title)}</div><div class="u-meta">${done?'Already created for this month':escapeAttr(t.taskType)+' · '+escapeAttr(t.priority)}</div></div>
+      <select class="form-select" style="max-width:150px;font-size:12px" aria-label="Owner"><option value="">Unassigned</option>${people.map(u=>`<option value="${escapeAttr(u.email)}" ${u.email===owner?'selected':''}>${escapeAttr(u.name)}</option>`).join('')}</select>
+      <input type="date" class="form-input" style="max-width:135px;font-size:12px" aria-label="Due date" value="${toLocalISODate(t.due(start,end))}">
+    </div>`;
+  }).join('');
+  if(existing.size){msg.textContent=`${existing.size} of these already exist for ${venue} this month, so they are unticked.`;msg.className='form-msg';}
+}
+async function createMonthlyPlan(){
+  if(!featureOn('monthlyPlan')||!canEditCampaigns())return;
+  const venue=document.getElementById('mpVenue').value;
+  const [y,mo]=(document.getElementById('mpMonth').value||'').split('-').map(Number);
+  const msg=document.getElementById('monthlyPlanMsg'),btn=document.getElementById('monthlyPlanCreateBtn');
+  if(!venue||!y||!mo){msg.textContent='Choose a venue and month.';msg.className='form-msg err';return;}
+  if(!LIST_IDS.myTasks&&!isPreviewMode){msg.textContent='The Tasks & Job Tickets list is not connected yet.';msg.className='form-msg err';return;}
+  const prefix=monthlyPlanPrefix(venue,y,mo-1);
+  const rows=[...document.querySelectorAll('#monthlyPlanRows [data-mp-row]')].filter(r=>r.dataset.created!=='1'&&r.querySelector('input[type=checkbox]').checked);
+  if(!rows.length){msg.textContent='Nothing ticked to create.';msg.className='form-msg';return;}
+  if(isPreviewMode){msg.textContent=`Preview only: ${rows.length} tasks would be created.`;msg.className='form-msg ok';return;}
+  btn.disabled=true;btn.textContent='Creating…';
+  const failures=[];let created=0;
+  try{
+    const token=await getToken(true);
+    for(const row of rows){
+      const t=MONTHLY_PLAN_TEMPLATE[+row.dataset.mpRow];
+      const owner=row.querySelector('select').value,due=row.querySelector('input[type=date]').value;
+      const fields={Title:`${prefix} ${t.title}`,TaskType:t.taskType,Status:'Not Started',Priority:t.priority,Venue:venue,
+        Notes:`Monthly venue plan for ${venue}, ${new Date(y,mo-1,1).toLocaleDateString('en-AU',{month:'long',year:'numeric'})}.\n${t.details}`};
+      if(due)fields.DueDate=due+'T12:00:00Z';
+      if(owner)fields.AssignedTo=owner;
+      try{
+        const res=await postSharedTask(token,fields);
+        if(res.ok){created++;row.dataset.created='1';row.querySelector('input[type=checkbox]').disabled=true;}
+        else failures.push(`${t.title}: HTTP ${res.status}`);
+      }catch(e){failures.push(`${t.title}: ${e.message}`);}
+    }
+  }catch(e){failures.push(e.message);}
+  btn.disabled=false;btn.textContent=failures.length?'Retry remaining':'Create tasks';
+  if(typeof loadTasks==='function'){try{await loadTasks();}catch(e){console.warn('Task reload after monthly plan failed:',e);}}
+  if(failures.length){msg.textContent=`${created} created, ${failures.length} failed: ${failures.join('; ')}`;msg.className='form-msg err';return;}
+  closeMonthlyPlan();
+  if(typeof showToast==='function')showToast(`Monthly plan for ${venue}: ${created} task${created===1?'':'s'} created`);
+}
+
 function renderVenueMonth(){
   if(!isAuthed)return;
   const monthName=new Date(vmYear,vmMonth,1).toLocaleDateString('en-AU',{month:'long',year:'numeric'});
   document.getElementById('vmLabel').textContent=monthName;
+  const planBtn=document.getElementById('vmPlanBtn');
+  if(planBtn)planBtn.style.display=(featureOn('monthlyPlan')&&canEditCampaigns())?'':'none';
 
   const venues=vmVenue==='__overview__'?OWNED_VENUES:(vmVenue?[vmVenue]:ALL_VENUES_VM);
   const monthStart=new Date(vmYear,vmMonth,1);
