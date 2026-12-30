@@ -89,3 +89,17 @@ Luca Brignoli is mapped to the `design` role. The previous Limited Access screen
 **Decision 2, CRM writes:** `CRM_WRITE_ENABLED` is set to `false` in `index.html`. The OS no longer writes to the 8 old CRM SharePoint lists while contacts move to Emma (one sub-account per venue). Contacts & Mailing stays hidden and reads only.
 
 **Status:** In effect.
+
+## Staff identities live in SharePoint, not the code
+
+**Confirmed:** 30 December 2026 (Kimberley)
+
+**Decision:** Staff names, work email addresses, Hub roles and named access (finance, mailing CRM, private tasks, web owner, assignable people) are kept in the `TeamRoster` row of the OS Settings list. The repository holds no staff email addresses or roster.
+
+**Status:** In effect once the roster is saved from Admin & Schema → Team roster (feature switch `teamRoster`).
+
+**Problem:** The repository was public, so `ROLE_MAP`, `AUTHORISED_TEAM`, `FINANCE_ACCESS` and the assignable list published every staff member's address and access level.
+
+**Chosen approach:** The OS reads the roster at sign-in, before it resolves the role, and rebuilds the same lookups from it. The owner's sign-in addresses are kept only as SHA-256 hashes, so the owner is always admin and can repair a missing or broken roster. People not on the roster get a role from their Microsoft 365 job title, as before, or `staff`.
+
+**Consequences:** Roles still only change what people see. SharePoint permissions protect the data. The roster row can be read by anyone who can open the SharePoint site. Demo and preview data use made-up names and `example.com` addresses.

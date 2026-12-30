@@ -333,7 +333,7 @@
     <div id="bMsg"></div>
     <div class="field" style="margin-top:var(--space-4)">
       <label class="check"><input type="checkbox" id="bEmail"> Email accounts when they're saved</label>
-      <input id="bEmailTo" type="email" autocomplete="off" placeholder="Accounts email, e.g. sarah@marlingroup.com.au" aria-label="Accounts email" class="hidden" style="margin-top:var(--space-2)">
+      <input id="bEmailTo" type="email" autocomplete="off" placeholder="Accounts email, e.g. accounts@yourcompany.com.au" aria-label="Accounts email" class="hidden" style="margin-top:var(--space-2)">
       <div class="hint hidden" id="bEmailHint">Sent from your Outlook, with the list of receipts, the total and links to the folders. The first time, Microsoft asks you to allow Frank to send email for you.</div>
     </div>
     <div class="actions"><button type="button" class="primary" id="bSave" onclick="saveBulk()" disabled>Save all</button></div>
@@ -409,7 +409,7 @@
       <button type="button" class="secondary" onclick="markSent()">Mark as sent to accounts</button>
     </div>
     <div class="emailrow">
-      <div><label for="aEmailTo">Accounts email</label><input id="aEmailTo" type="email" placeholder="sarah@marlingroup.com.au" autocomplete="email"></div>
+      <div><label for="aEmailTo">Accounts email</label><input id="aEmailTo" type="email" placeholder="accounts@yourcompany.com.au" autocomplete="email"></div>
       <button type="button" id="aEmailBtn" onclick="notifyAccounts()">Notify accounts</button>
     </div>
     <div id="accMsg"></div>
@@ -594,7 +594,7 @@ const DEMO_FILES={};let CARDS=[],cardsListId=null,ACTIVITIES=null,linkItem=null,
 
 function demoCards(){
   return[{id:'dc1',label:'Amex ending 1006',last4:'1006',holder:'Preview User',email:'preview@marlingroup.com.au',position:'Marketing Manager'},
-    {id:'dc2',label:'Amex ending 2041',last4:'2041',holder:'Sam Taylor',email:'sam@marlingroup.com.au',position:'Venue Manager'}];
+    {id:'dc2',label:'Amex ending 2041',last4:'2041',holder:'Jordan Lee',email:'jordan@example.com',position:'Venue Manager'}];
 }
 function demoActivities(){
   return[{id:'101',title:'NYE at The Left Bank',start:'2026-12-31',end:'2027-01-01',venue:'The Left Bank',budget:1500},
@@ -607,7 +607,7 @@ function demoActivities(){
 function demoSeed(){
   const rows=[
     ['2026-12-12','Preview User','Marketing Manager','Amex ending 1006','Leftbank Bar and Cafe','Meta Platforms','Marketing & Advertising','Facebook ads for NYE','FBADS-100-1',440,40,1,''],
-    ['2026-12-10','Sam Taylor','Venue Manager','Amex ending 2041','WBC','Bunnings Warehouse','Repairs & Maintenance','Tap fittings for the bar','',86.5,7.86,1,''],
+    ['2026-12-10','Jordan Lee','Venue Manager','Amex ending 2041','WBC','Bunnings Warehouse','Repairs & Maintenance','Tap fittings for the bar','',86.5,7.86,1,''],
     ['2026-12-08','Preview User','Marketing Manager','Amex ending 1006','Hotel Darwin','Canva','Subscriptions & Software','Canva Teams monthly','',59.99,5.45,1,''],
     ['2026-12-05','Alex Nguyen','Venue Manager','Amex ending 3310','Mustang Bar','Live Music Co','Entertainment','DJ for Friday night','',800,72.73,0,''],
     ['2026-11-24','Preview User','Marketing Manager','Amex ending 1006','Hotel Darwin','Meta Platforms','Marketing & Advertising','Facebook/Instagram ads, Hotel Darwin','FBADS-248-2',64.99,5.91,1,'Amex ending 1006 statement 29 Nov 2026'],

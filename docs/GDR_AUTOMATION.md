@@ -1206,8 +1206,8 @@ Results on that sample. The test used four open activities at Whitfords:
 | `Required_output` | *(empty)* |
 | `Venue_code` | `WBC` |
 | `Project_Title` | `Oyster Sundays & Bubbles` |
-| `Requester` | `Sam Taylor` |
-| `Requester_Email` | `sam.taylor@marlingroup.com.au` |
+| `Requester` | `Example Requester` |
+| `Requester_Email` | `requester@example.com` |
 | `First_Draft_raw` | `01-12-2026` |
 | `Final_Version_raw` | `04-12-2026` |
 | `Expected_Delivery_raw` | `07-12-2026` |
@@ -1217,7 +1217,7 @@ Results on that sample. The test used four open activities at Whitfords:
 | `Start_date` | `2026-12-07` |
 | `Venue` | `Whitfords Brewing Co` |
 | `Venue_flag` | *(empty)* |
-| `Description` | `$2 oysters every Sunday in December.⏎Need A4 poster, 3 TV screens & Instagram tiles.⏎Use the new WBC logo.⏎⏎Headline: Shuck Yeah Sundays⏎Book at wbc.com.au⏎⏎Venue code on form: WBC⏎First draft: 01-12-2026 · Final version: 04-12-2026 · Expected delivery: 07-12-2026⏎GDR #6012345678901234567⏎⏎Submitted by: Sam Taylor (sam.taylor@marlingroup.com.au)` |
+| `Description` | `$2 oysters every Sunday in December.⏎Need A4 poster, 3 TV screens & Instagram tiles.⏎Use the new WBC logo.⏎⏎Headline: Shuck Yeah Sundays⏎Book at wbc.com.au⏎⏎Venue code on form: WBC⏎First draft: 01-12-2026 · Final version: 04-12-2026 · Expected delivery: 07-12-2026⏎GDR #6012345678901234567⏎⏎Submitted by: Example Requester (requester@example.com)` |
 | `Title_clean` | `oyster sundays   bubbles` |
 | `Keywords` | `["oyster","bubbles"]` |
 | `Matches` | `["11 Oyster Sundays","12 Christmas Menu Launch"]` |

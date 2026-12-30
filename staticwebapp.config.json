@@ -44,10 +44,6 @@
       "statusCode": 404
     },
     {
-      "route": "/form.pdf",
-      "statusCode": 404
-    },
-    {
       "route": "/staticwebapp.config.json",
       "statusCode": 404
     },
