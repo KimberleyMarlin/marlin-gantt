@@ -524,7 +524,7 @@ Facts as of 7 Dec 2026 come from this session's checks.
 | Task | State today | Depends on |
 |---|---|---|
 | Verify Outlook filing rule | Open. The REPORTS folder exists and holds the week 22 emails; the rule itself can't be seen from here | — |
-| Confirm sender address | Done: `alistair@marlingroup.com.au` (not alistair.harrison@) | — |
+| Confirm sender address | Done: the confirmed sender address is recorded in SharePoint, not here | — |
 | Create the SharePoint reporting folder | Open: `WORKING_Marketing Dashboard/Weekly Venue Reports` doesn't exist | — |
 | Build attachment-saving flow | Proposed (`docs/REVIEWS_AND_REPORTS_AUTOMATION.md` Flow 2). Its trigger must watch REPORTS, not Inbox | Filing rule, folder |
 | Save WBC Week 22 PDF | Open | Flow |

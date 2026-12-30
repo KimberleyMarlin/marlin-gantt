@@ -1994,6 +1994,7 @@ html,body{font-family:var(--font-sans);font-weight:500;background:var(--bg);colo
       <div id="schemaDesignRequests" style="margin-top:16px"></div>
       <div id="schemaHubUserPrefs" style="margin-top:16px"></div>
       <div id="schemaOsSettings" style="margin-top:16px"></div>
+      <div id="schemaTeamRoster" style="margin-top:16px"></div>
       <div id="schemaBookletCheck" style="margin-top:16px"></div>
       <div class="card" style="margin-top:16px">
         <div class="card-h"><span class="card-title">Add a column to any list</span></div>
@@ -2918,6 +2919,7 @@ function projectWorkspacesOn(){return featureOn('projectWorkspaces');}
 // {"everyone":false,"roles":[],"users":[]}. This controls what appears, not who may read data:
 // SharePoint permissions still protect the data itself.
 const FEATURES=[
+  {key:'teamRoster',label:'Team roster',description:'Admin & Schema → Team roster: who has which Hub role, finance and mailing access, kept in SharePoint instead of the code. Only admins can save it.'},
   {key:'projectWorkspaces',label:'Project board',description:'Projects as tabs you flip through like workbook sheets, each with Item · Dependant on · Action · Assignee · Priority · Due Date.'},
 ];
 const FEATURE_ROLES=['management','design','ops','venue','general'];
@@ -3153,10 +3155,10 @@ function seedTaskPreview(){
   const dateFromNow=days=>{const d=new Date();d.setDate(d.getDate()+days);return toLocalISODate(d);};
   MY_TASKS=[
     {id:'T-DEMO-1',title:'Finalise CRM SharePoint permissions',status:'Not Started',priority:'Critical',category:'Admin',due:dateFromNow(0),notes:'Restrict all CRM lists before importing customer data.',assignedTo:currentUserEmail,campaignLookup:''},
-    {id:'T-DEMO-2',title:'Prepare boss CRM demonstration',status:'In Progress',priority:'High',category:'General',due:dateFromNow(1),notes:'Use synthetic contacts only.',assignedTo:'ben.rasheed@marlingroup.com.au',campaignLookup:''},
-    {id:'T-DEMO-3',title:'Confirm January to June campaign priorities',status:'Not Started',priority:'High',category:'General',due:dateFromNow(3),notes:'Supplier and venue priorities.',assignedTo:'ben.rasheed@marlingroup.com.au',campaignLookup:''},
-    {id:'T-DEMO-4',title:'Complete POS setup for next Loaded offer',status:'Blocked',priority:'Medium',category:'POS Update',due:dateFromNow(5),blocker:'Waiting for confirmed offer pricing',notes:'',assignedTo:'perrin@marlingroup.com.au',campaignLookup:'Loaded Rewards · September'},
-    {id:'T-DEMO-5',title:'Review Loaded Rewards August results',status:'Not Started',priority:'Medium',category:'Paid Ad',due:dateFromNow(7),notes:'',assignedTo:'amelia@marlingroup.com.au',campaignLookup:'Loaded Rewards · August'},
+    {id:'T-DEMO-2',title:'Prepare boss CRM demonstration',status:'In Progress',priority:'High',category:'General',due:dateFromNow(1),notes:'Use synthetic contacts only.',assignedTo:'ceo.preview@example.com',campaignLookup:''},
+    {id:'T-DEMO-3',title:'Confirm January to June campaign priorities',status:'Not Started',priority:'High',category:'General',due:dateFromNow(3),notes:'Supplier and venue priorities.',assignedTo:'ceo.preview@example.com',campaignLookup:''},
+    {id:'T-DEMO-4',title:'Complete POS setup for next Loaded offer',status:'Blocked',priority:'Medium',category:'POS Update',due:dateFromNow(5),blocker:'Waiting for confirmed offer pricing',notes:'',assignedTo:'ops.preview@example.com',campaignLookup:'Loaded Rewards · September'},
+    {id:'T-DEMO-5',title:'Review Loaded Rewards August results',status:'Not Started',priority:'Medium',category:'Paid Ad',due:dateFromNow(7),notes:'',assignedTo:'engagement.preview@example.com',campaignLookup:'Loaded Rewards · August'},
     {id:'T-DEMO-6',title:'Map existing customer sources',status:'Done',priority:'Medium',category:'Admin',due:dateFromNow(-2),notes:'',assignedTo:currentUserEmail,campaignLookup:''}
   ];
 }
@@ -3266,60 +3268,80 @@ const ACTIVITY_TEMPLATES={
 };
 
 // ═══════════════════════════════════════
-// ROLE-BASED PERMISSIONS
-// Fill in emails when Kim provides the full staff list
+// ROLE-BASED PERMISSIONS — TEAM ROSTER
+// Staff names, email addresses, Hub roles and named access (finance, mailing CRM, private tasks)
+// are NOT kept in this file any more: the repository must never publish who works here. They live
+// in the "TeamRoster" row of the OS Settings SharePoint list (JSON array), edited by Kimberley from
+// Admin & Schema → Team roster, and are loaded at sign-in before the role is resolved.
+// Roster entry: {name, label, emails:[], role:'admin'|'management'|'design'|'ops'|'venue'|'',
+//   venue, title, headOffice, finance, mailing, privateTasks, webOwner, assignable, match:[]}
+// Roles stay a display control, never a security boundary: SharePoint permissions protect data.
 // ═══════════════════════════════════════
-const ROLE_MAP={
-  // 'email@domain.com': { role: 'admin'|'management'|'design'|'ops'|'venue'|'general', venue: null|'The Left Bank' etc }
-// FALLBACK ONLY — the primary source is the live M365 jobTitle/department lookup in resolveRoleFromM365() above.
-// This only kicks in if that lookup fails or doesn't match a keyword. Real addresses below, confirmed against
-// live mail headers on 2026-09-24 — the entire team is on @marlingroup.com.au, not @marlinhospitality.com.au
-// (the earlier guessed domain, which matched nobody's real address and silently fell through to the M365
-// title-keyword fallback for everyone).
-  'kimberley@marlingroup.com.au':             {role:'admin',   venue:null},
-  'kimberley.maley-smith@marlingroup.com.au': {role:'admin',   venue:null}, // real UPN differs from the mail address above
-  // Design team
-  'luca@marlingroup.com.au':                  {role:'design',  venue:null},
-  'didier.bertrand@marlingroup.com.au':       {role:'design',  venue:null},
-  // Ops
-  'perrin@marlingroup.com.au':                {role:'ops',     venue:null},
-  // Management / venue managers
-  'ben.rasheed@marlingroup.com.au':           {role:'management', venue:null},
-  'amelia@marlingroup.com.au':                {role:'management', venue:null},
-  // Joanne signs her mail from @ravenswoodhotel.com.au, not the Marlin tenant — if she can't sign
-  // in at all (MSAL is locked to the Marlin tenant ID), that's a guest-access setup issue outside
-  // this file, not something this entry alone fixes. Left in as a guaranteed override in case she
-  // is (or becomes) a guest user on the tenant.
-  'joanne@ravenswoodhotel.com.au':            {role:'management', venue:'The Ravenswood'},
-};
-
-// Exact tenant display-name fallbacks for staff whose sign-in address differs from the old
-// guessed aliases above. These are only consulted after Microsoft Graph confirms the signed-in
-// user's own profile, so an arbitrary name typed into a form cannot grant access.
-const ROLE_NAME_MAP={
-  'kimberley maley-smith': {role:'admin',      venue:null},
-  'luca brignoli':   {role:'design',     venue:null},
-  'didier bertrand': {role:'design',     venue:null},
-  'perrin lefebour': {role:'ops',        venue:null},
-  'amelia shugar':   {role:'management', venue:null},
-  'ben rasheed':     {role:'management', venue:null},
-  'joanne connor':   {role:'management', venue:'The Ravenswood'},
-};
-
-// Production access roster. These exact Microsoft 365 identities are the only people who may
-// pass the live sign-in gate. Preview mode remains available for layout review and never loads data.
-const AUTHORISED_TEAM=[
-  {key:'kimberley',name:'Kimberley Maley-Smith',names:['kimberley maley-smith'],emailAliases:['kimberley@marlingroup.com.au','kimberley.maley-smith@marlingroup.com.au'],role:'Marketing Manager'},
-  {key:'perrin',name:'Perrin Lefebour',names:['perrin lefebour'],emailAliases:['perrin@marlingroup.com.au'],role:'Operations Manager'},
-  {key:'amelia',name:'Amelia Shugar',names:['amelia shugar'],emailAliases:['amelia@marlingroup.com.au'],role:'Customer Engagement Manager'},
-  {key:'ben',name:'Ben Rasheed',names:['ben rasheed'],emailAliases:['ben.rasheed@marlingroup.com.au'],role:'Chief Executive Officer'},
-];
-
-function authorisedMember(profile,email){
-  if(isPreviewMode)return AUTHORISED_TEAM[0];
+const ROLE_MAP={};          // email -> {role,venue}, rebuilt from TEAM_ROSTER
+const ROLE_NAME_MAP={};     // lower-case display name -> {role,venue}, only checked against Graph's own profile
+const AUTHORISED_TEAM=[];   // head-office people (Oversight owners, people pickers)
+const FINANCE_ACCESS=new Set(); // emails that see budget/finance figures whatever their role
+let TEAM_ROSTER=[];
+let TEAM_ROSTER_ROW='';     // OS Settings item id of the TeamRoster row
+let TEAM_ROSTER_LOADED=false;
+// Lock-out safety net: SHA-256 of the owner's sign-in addresses (not the addresses themselves).
+// The owner is always admin, with private tasks and finance, even if the roster row is missing or
+// broken, so the roster can always be repaired from inside the OS.
+const OWNER_SHA256=new Set(['402a31d1c91eebb84cca9000358a417288c2924d89f92599b154f93587134783','fc16f048d22554bcd2fcc1ef408a194783b3b905b06fe011485b311285cd7c49']);
+let IS_OWNER=false;
+async function sha256Hex(text){
+  const buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
+  return[...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function checkOwner(emails){
+  try{
+    for(const e of emails){if(e&&OWNER_SHA256.has(await sha256Hex(String(e).toLowerCase().trim())))return true;}
+  }catch(err){console.warn('Owner check unavailable:',err.message);}
+  return false;
+}
+const ROSTER_ROLES=['admin','management','design','ops','venue',''];
+function normaliseRosterEntry(r){
+  const list=v=>(Array.isArray(v)?v:String(v||'').split(/[,;\n]/)).map(x=>String(x).trim()).filter(Boolean);
+  const name=String(r?.name||'').trim();
+  return{
+    name,label:String(r?.label||'').trim()||name.split(' ')[0]||'',
+    emails:list(r?.emails).map(e=>e.toLowerCase()),
+    role:ROSTER_ROLES.includes(r?.role)?r.role:'',
+    venue:String(r?.venue||'').trim()||null,
+    title:String(r?.title||'').trim(),
+    headOffice:!!r?.headOffice,finance:!!r?.finance,mailing:!!r?.mailing,
+    privateTasks:!!r?.privateTasks,webOwner:!!r?.webOwner,assignable:r?.assignable!==false,
+    match:list(r?.match).map(m=>m.toLowerCase())
+  };
+}
+function applyTeamRoster(rows){
+  TEAM_ROSTER=(Array.isArray(rows)?rows:[]).map(normaliseRosterEntry).filter(r=>r.name||r.emails.length);
+  Object.keys(ROLE_MAP).forEach(k=>delete ROLE_MAP[k]);
+  Object.keys(ROLE_NAME_MAP).forEach(k=>delete ROLE_NAME_MAP[k]);
+  AUTHORISED_TEAM.length=0;FINANCE_ACCESS.clear();
+  TEAM_ROSTER.forEach(r=>{
+    if(r.role){
+      r.emails.forEach(e=>{ROLE_MAP[e]={role:r.role,venue:r.venue};});
+      if(r.name)ROLE_NAME_MAP[r.name.toLowerCase()]={role:r.role,venue:r.venue};
+    }
+    if(r.finance)r.emails.forEach(e=>FINANCE_ACCESS.add(e));
+    if(r.headOffice)AUTHORISED_TEAM.push({key:(r.label||r.name).toLowerCase(),name:r.name,names:r.name?[r.name.toLowerCase()]:[],emailAliases:r.emails,role:r.title||r.role,hubRole:r.role,privateTasks:r.privateTasks,mailing:r.mailing,finance:r.finance});
+  });
+}
+function rosterMember(profile,email){
   const display=(profile?.displayName||currentUser?.name||'').trim().toLowerCase();
   const emails=[email,profile?.mail,profile?.userPrincipalName].filter(Boolean).map(v=>String(v).toLowerCase());
-  return AUTHORISED_TEAM.find(member=>member.names.includes(display)||member.emailAliases.some(alias=>emails.includes(alias)))||null;
+  return TEAM_ROSTER.find(r=>r.emails.some(e=>emails.includes(e)))||(display?TEAM_ROSTER.find(r=>r.name.toLowerCase()===display):null)||null;
+}
+function rosterEmailFor(test){return TEAM_ROSTER.find(test)?.emails[0]||'';}
+function webOwnerEmail(){return rosterEmailFor(r=>r.webOwner);}
+
+const PREVIEW_MEMBER={key:'preview',name:'UI Preview',names:['ui preview'],emailAliases:['preview@example.com'],role:'Preview',hubRole:'admin',privateTasks:true,mailing:true,finance:true};
+function authorisedMember(profile,email){
+  if(isPreviewMode)return PREVIEW_MEMBER;
+  const r=rosterMember(profile,email);
+  if(r&&r.headOffice)return AUTHORISED_TEAM.find(m=>m.emailAliases===r.emails)||null;
+  return null;
 }
 
 function authorisedAssignableUsers(){
@@ -3364,16 +3386,7 @@ const ROLE_CONFIG={
   }
 };
 
-// Named exceptions who can see budget/financial figures regardless of their Hub role — e.g. Perrin
-// holds the 'ops' role (so POS/ops task routing still finds him via ROLE_EMAILS.ops) but also needs
-// financial visibility. Add more emails here as Kim confirms who else needs financial access.
-const FINANCE_ACCESS=new Set([
-  'kimberley@marlingroup.com.au','kimberley.maley-smith@marlingroup.com.au',
-  'perrin@marlingroup.com.au',
-  'amelia@marlingroup.com.au',
-  'ben.rasheed@marlingroup.com.au',
-]);
-function hasFinanceAccess(){return FINANCE_ACCESS.has((currentUserEmail||'').toLowerCase());}
+function hasFinanceAccess(){return IS_OWNER||FINANCE_ACCESS.has((currentUserEmail||'').toLowerCase())||[currentM365Profile?.mail,currentM365Profile?.userPrincipalName].filter(Boolean).some(e=>FINANCE_ACCESS.has(String(e).toLowerCase()));}
 
 let currentRole='general'; // fail closed until the signed-in user is resolved
 let currentVenueAccess=null; // null = all venues
@@ -3381,8 +3394,7 @@ let currentM365Profile=null;
 
 function currentAuthorisedMember(){return authorisedMember(currentM365Profile,currentUserEmail);}
 function canAccessMailing(){
-  const member=currentAuthorisedMember();
-  return isPreviewMode||currentRole==='admin'||member?.key==='amelia';
+  return isPreviewMode||currentRole==='admin'||!!rosterMember(currentM365Profile,currentUserEmail)?.mailing;
 }
 
 // Keyword → role mapping against the signed-in user's own M365 jobTitle/department.
@@ -3443,7 +3455,9 @@ async function resolveRole(email){
   const e=(email||'').toLowerCase();
   // Exact email entries are deliberate overrides. Never grant a role from a substring match.
   const mapped=ROLE_MAP[e];
-  if(mapped){
+  if(isPreviewMode){
+    currentRole='admin';currentVenueAccess=null;
+  } else if(mapped){
     currentRole=mapped.role;
     currentVenueAccess=mapped.venue||null;
   } else {
@@ -3454,6 +3468,10 @@ async function resolveRole(email){
     currentRole=m365Role?.role||'staff';
     currentVenueAccess=m365Role?.venue||null;
   }
+  if(!isPreviewMode){
+    IS_OWNER=await checkOwner([e,currentM365Profile?.mail,currentM365Profile?.userPrincipalName]);
+    if(IS_OWNER){currentRole='admin';currentVenueAccess=null;}
+  }
   applyRoleUI();
   const userLabel=document.getElementById('userLabel');
   if(userLabel){
@@ -3463,12 +3481,12 @@ async function resolveRole(email){
   }
   // Set default assignee emails for playbook
   if(currentRole==='admin'||currentRole==='management'){
-    ROLE_EMAILS.designer=Object.entries(ROLE_MAP).find(([,v])=>v.role==='design')?.[0]||'';
-    ROLE_EMAILS.ops=Object.entries(ROLE_MAP).find(([,v])=>v.role==='ops')?.[0]||'';
+    ROLE_EMAILS.designer=rosterEmailFor(r=>r.role==='design'&&!r.webOwner)||rosterEmailFor(r=>r.role==='design');
+    ROLE_EMAILS.ops=rosterEmailFor(r=>r.role==='ops');
     ROLE_EMAILS.marketing=email;
-    // No Hub role marks the web owner (Didier signs in with the design role, like Luca), so the
-    // default for Web Update job tickets is named here. Still editable per ticket in the preview.
-    ROLE_EMAILS.web=DEFAULT_WEB_OWNER_EMAIL;
+    // The web owner signs in with the design role, so the roster's "Web owner" tick names the
+    // default for Web Update job tickets. Still editable per ticket in the preview.
+    ROLE_EMAILS.web=webOwnerEmail();
   }
 }
 
@@ -3869,7 +3887,7 @@ const PLAYBOOK_TEMPLATES={
 
 // Role → default assignee email (populated once M365 users load or roles are set)
 let ROLE_EMAILS={designer:'',web:'',marketing:'',ops:''};
-const DEFAULT_WEB_OWNER_EMAIL='didier.bertrand@marlingroup.com.au';
+// The default web owner comes from the Team roster (webOwnerEmail()); no address is kept in code.
 
 // ARCHIVED 2026-10-14, not deleted — kept in case the preview/confirm approval flow below needs
 // rolling back. Was never actually wired up (TECH_DEBT.md: "Approval playbook exists but is not
@@ -5339,10 +5357,10 @@ function toggleAuth(){
 function previewMode(){
   isPreviewMode=true;
   isAuthed=true;
-  currentUser={name:'UI Preview',username:'preview@marlingroup.com.au'};
-  // Use a real ROLE_MAP email so resolveRole() maps to admin instantly, with no Graph call —
-  // this shows every panel rather than the restricted "general" role view.
-  currentUserEmail='kimberley@marlingroup.com.au';
+  currentUser={name:'UI Preview',username:'preview@example.com'};
+  // resolveRole() gives preview mode the admin role with no Graph call, so every panel shows
+  // rather than the restricted "general" role view.
+  currentUserEmail='preview@example.com';
   document.getElementById('authBtn').classList.add('ok');
   document.getElementById('authLabel').textContent='Exit preview';
   document.getElementById('userLabel').textContent='◉ UI preview — no live SharePoint data';
@@ -5378,6 +5396,8 @@ async function onAuthed(acc){
   // belongs to the Marlin Microsoft 365 tenant (MSAL is locked to our tenant ID), so anyone who
   // gets this far is legitimate staff — the Hub role (resolved above) controls what they can see
   // and do, it does not gate whether they can sign in.
+  // The Team roster (OS Settings → TeamRoster) holds the named roles, so read it first.
+  await loadFeatureSwitches();
   await resolveRole(currentUserEmail);
   const member=authorisedMember(currentM365Profile,currentUserEmail);
   const displayName=member?.name||currentM365Profile?.displayName||acc.name||acc.username;
@@ -6989,25 +7009,10 @@ async function loadM365Users(){
         name:u.displayName,
         email:u.mail||u.userPrincipalName
       })).sort((a,b)=>a.name.localeCompare(b.name));
-      // Curated allow-list — only these people/mailboxes are assignable.
-      // Matched loosely against display name OR email so formatting differences don't matter.
-      // {match:[fragments], label:'Display name', group:true} — group=venue/shared mailbox
+      // People come from the Team roster (ticked "Assignable"); shared venue/group mailboxes are
+      // matched below. {match:[fragments], label} is matched loosely against display name OR email.
       const ASSIGNABLE=[
-        {match:['kimberley maley'],label:'Kimberley'},
-        {match:['amelia shugar'],label:'Amelia'},
-        {match:['didier bertrand'],label:'Didier'},
-        {match:['ben rasheed'],label:'Ben Rasheed'},
-        {match:['luca brignoli'],label:'Luca'},
-        {match:['cate blake'],label:'Cate'},
-        {match:['mathew stringer'],label:'Mathew'},
-        {match:['joanne connor'],label:'Joanne'},
-        {match:['tiani'],label:'Tiani'},
-        {match:['julia maloney'],label:'Julia'},
-        {match:['pedro watts'],label:'Pedro'},
-        {match:['kevin luke'],label:'Kevin Luke'},
-        {match:['perrin lefebour','perrin'],label:'Perrin'},
-        // Savannah = events@leftbank mailbox, renamed
-        {match:['leftbank events','events@leftbank','left bank events'],label:'Savannah (Left Bank Events)'},
+        ...TEAM_ROSTER.filter(r=>r.assignable).map(r=>({match:[...(r.name?[r.name.toLowerCase()]:[]),...r.emails,...r.match],label:r.label||r.name})),
         // Venue / group mailboxes
         {match:['marketing mh','marketing@marlingroup','marlin marketing'],label:'Marketing (Group)'},
         {match:['whitfords','wbc info','nbc info'],label:'Whitfords / WBC'},
@@ -7076,7 +7081,7 @@ function canAccessPrivatePersonalTasks(){
   // .userPrincipalName) where authorisedMember() expects the Graph profile. That silently dropped
   // the .mail/.userPrincipalName checks and left only a name-match against .name, which is why a
   // display-name or UPN mismatch (see ROLE_MAP fix) could hide Personal Tasks entirely.
-  return isPreviewMode||authorisedMember(currentM365Profile,currentUserEmail)?.key==='kimberley';
+  return isPreviewMode||IS_OWNER||!!rosterMember(currentM365Profile,currentUserEmail)?.privateTasks;
 }
 function canAccessPanel(id){
   if(id==='personaltasks')return canAccessPrivatePersonalTasks();
@@ -10331,7 +10336,7 @@ function openDesignBrief(campaignId){
   if(asel){
     asel.innerHTML='<option value="">Select designer…</option>';
     M365_USERS.forEach(u=>{const opt=document.createElement('option');opt.value=u.email;opt.textContent=u.name;asel.appendChild(opt);});
-    if(!M365_USERS.length)asel.innerHTML='<option value="luca@marlingroup.com.au">Luca (design)</option><option value="didier.bertrand@marlingroup.com.au">Didier (web)</option>';
+    if(!M365_USERS.length)asel.innerHTML='<option value="">Select designer…</option>'+TEAM_ROSTER.filter(r=>r.role==='design'&&r.emails[0]).map(r=>`<option value="${escapeAttr(r.emails[0])}">${escapeAttr(r.label||r.name)} (${r.webOwner?'web':'design'})</option>`).join('');
   }
   // Set brief due to 3 days from now as default
   const bDue=document.getElementById('bBriefDue');
@@ -10432,7 +10437,7 @@ function renderWorkload(targetId='workloadBody',limit=0){
   const twoWeeks=new Date(today);twoWeeks.setDate(twoWeeks.getDate()+14);
 
   // Same person can be keyed as a plain name from one source and an email from the other —
-  // normalise so "Kimberley" and "kimberley@marlingroup.com.au" don't become two separate cards.
+  // normalise so a first name and the same person's email address don't become two separate cards.
   const personKey=raw=>{const v=(raw||'').trim();return v.includes('@')?v.toLowerCase():v;};
 
   // Active work = marketing Activities still in motion (not yet Live/Done, not archived) PLUS open
@@ -10945,7 +10950,7 @@ const META_EXPORT_STATUS={active:'ACTIVE',completed:'COMPLETED',recently_complet
 const META_EXPORT_METRICS={clicks:'Link clicks',leads:'Leads',purchases:'Purchases',purchaseValue:'Purchases conversion value',landingPageViews:'Landing page views'};
 function metaCodeFor(venue){return Object.entries(REPORT_VENUE_CODES).find(([,v])=>v===venue)?.[0]||'';}
 function metaNum(v){const n=Number(String(v??'').replace(/[^0-9.\-]/g,''));return Number.isFinite(n)?n:0;}
-// Ad account name → venue: "Julia Maloney - THE LEFT BANK" → The Left Bank, "Whitfords Brewing
+// Ad account name → venue: "<person> - THE LEFT BANK" → The Left Bank, "Whitfords Brewing
 // Company" → Whitfords Brewing Co. Unknown accounts are "Unassigned".
 function metaVenueFromAccount(name){
   const a=String(name||'').toLowerCase().replace(/&/g,'and');if(!a)return'';
@@ -15850,7 +15855,7 @@ function requestArtwork(evId){
   const types=isWeb?WEB_TICKET_TYPES:DESIGN_TICKET_TYPES;
   const tickets=jobTicketsForActivity(ev).tickets.filter(t=>types.includes(t.category));
   const openTicket=tickets.find(t=>t.status!=='Done')||tickets[0];
-  const to=openTicket?.assignedTo||(isWeb?ROLE_EMAILS.web||DEFAULT_WEB_OWNER_EMAIL:ROLE_EMAILS.designer||'luca@marlingroup.com.au');
+  const to=openTicket?.assignedTo||(isWeb?ROLE_EMAILS.web||webOwnerEmail():ROLE_EMAILS.designer||rosterEmailFor(r=>r.role==='design'&&!r.webOwner));
   const due=openTicket?.due||earliestGdrFinalDue(ev)||ev.designBriefDue||'';
   const link=window.location.origin+window.location.pathname+'?activity='+encodeURIComponent(ev.spId);
   const strip=v=>String(v||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
@@ -17825,6 +17830,7 @@ async function renderSchemaTools(forceRefresh){
     renderDesignRequestsSetup();
     renderHubUserPrefsSetup();
     renderOsSettingsSetup();
+    renderTeamRosterSetup();
     renderBookletCheckSetup();
   }catch(e){
     gapsEl.innerHTML=`<div class="card"><div class="card-body" style="padding:20px;color:var(--red)">Could not check columns: ${escapeAttr(e.message)}</div></div>`;
@@ -18040,7 +18046,9 @@ async function loadFeatureSwitches(force){
     const rows=await fetchGraphItems(`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${OS_SETTINGS_LIST_ID}/items?expand=fields&$top=200`,token);
     const next={},ids={};
     for(const r of rows){
-      const t=String(r.fields?.Title||'');if(!t.startsWith('Feature_'))continue;
+      const t=String(r.fields?.Title||'');
+      if(t==='TeamRoster'){TEAM_ROSTER_ROW=r.id;TEAM_ROSTER_LOADED=true;try{applyTeamRoster(JSON.parse(r.fields?.Value||'[]'));}catch(e){console.warn('TeamRoster row is not valid JSON; roster left empty.',e);}continue;}
+      if(!t.startsWith('Feature_'))continue;
       const key=t.slice(8);ids[key]=r.id;
       try{next[key]=JSON.parse(r.fields?.Value||'{}')||{};}catch(e){next[key]={};}
     }
@@ -18050,8 +18058,7 @@ async function loadFeatureSwitches(force){
 function featurePeopleOptions(){
   const seen=new Map();
   (typeof M365_USERS!=='undefined'?M365_USERS:[]).forEach(u=>{const e=String(u.email||u.mail||'').toLowerCase();if(e)seen.set(e,u.name||u.displayName||e);});
-  AUTHORISED_TEAM.forEach(m=>{const e=m.emailAliases[0];if(!seen.has(e))seen.set(e,m.name);});
-  Object.keys(ROLE_MAP).filter(k=>k.includes('@')).forEach(e=>{if(!seen.has(e))seen.set(e,e.split('@')[0]);});
+  TEAM_ROSTER.forEach(r=>{const e=r.emails[0];if(e&&!seen.has(e))seen.set(e,r.name||r.label||e.split('@')[0]);});
   return[...seen.entries()].filter(([e])=>!(ROLE_MAP[e]?.role==='admin')).sort((a,b)=>a[1].localeCompare(b[1]));
 }
 async function renderFeatureSwitches(force){
@@ -18097,6 +18104,75 @@ async function saveFeatureSwitch(key,btn){
     FEATURE_SWITCHES[key]=value;
     await renderFeatureSwitches();
     const m=document.getElementById(`fs_${key}_msg`);if(m){m.textContent='✓ Saved. Visible to: '+featureAudience(key);m.className='form-msg ok';}
+  }catch(e){if(msg){msg.textContent='Could not save: '+e.message;msg.className='form-msg err';}}
+  finally{btn.disabled=false;}
+}
+
+// ═══ Team roster editor (Admin & Schema) ═══
+// Writes the "TeamRoster" row of the OS Settings list. The row is readable by anyone who can open
+// the SharePoint site (it holds names, work emails and Hub roles — never passwords or keys).
+let _rosterDraft=null;
+function rosterVenueOptions(){return['The Left Bank','The Ravenswood','Whitfords Brewing Co','Hotel Darwin','Mustang Bar','Beerland Brewing'];}
+function renderTeamRosterSetup(){
+  const el=document.getElementById('schemaTeamRoster');if(!el)return;
+  if(!featureOn('teamRoster')||!(isPreviewMode||currentRole==='admin')){el.innerHTML='';return;}
+  if(!_rosterDraft)_rosterDraft=TEAM_ROSTER.map(r=>({...r,emails:[...r.emails],match:[...r.match]}));
+  const ck=(i,k,label)=>`<label style="display:flex;gap:4px;align-items:center;font-size:11px;white-space:nowrap"><input type="checkbox" data-roster="${i}" data-k="${k}" ${_rosterDraft[i][k]?'checked':''}> ${label}</label>`;
+  const rows=_rosterDraft.map((r,i)=>`<div style="display:grid;grid-template-columns:1.2fr .7fr 1.6fr .8fr .9fr 1fr;gap:6px;padding:8px 0;border-bottom:1px solid var(--line);align-items:start">
+    <input class="form-input" data-roster="${i}" data-k="name" value="${escapeAttr(r.name)}" placeholder="Full name (as in Microsoft 365)">
+    <input class="form-input" data-roster="${i}" data-k="label" value="${escapeAttr(r.label)}" placeholder="Short name">
+    <input class="form-input" data-roster="${i}" data-k="emails" value="${escapeAttr(r.emails.join(', '))}" placeholder="Work email(s), comma separated">
+    <select class="form-select" data-roster="${i}" data-k="role">${ROSTER_ROLES.map(x=>`<option value="${x}" ${r.role===x?'selected':''}>${x?x[0].toUpperCase()+x.slice(1):'(no role)'}</option>`).join('')}</select>
+    <select class="form-select" data-roster="${i}" data-k="venue"><option value="">All venues</option>${rosterVenueOptions().map(v=>`<option ${r.venue===v?'selected':''}>${v}</option>`).join('')}</select>
+    <input class="form-input" data-roster="${i}" data-k="title" value="${escapeAttr(r.title)}" placeholder="Job title">
+    <div style="grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center">${ck(i,'headOffice','Head office')}${ck(i,'finance','Sees finance')}${ck(i,'mailing','Mailing CRM')}${ck(i,'privateTasks','Private tasks')}${ck(i,'webOwner','Web owner')}${ck(i,'assignable','Assignable')}
+      <button class="btn" style="margin-left:auto" onclick="removeRosterRow(${i})">Remove</button></div>
+  </div>`).join('');
+  el.innerHTML=`<div class="card"><div class="card-h"><span class="card-title">Team roster</span><span class="u-meta">${TEAM_ROSTER_LOADED?TEAM_ROSTER.length+' people saved':'Not saved yet'}</span></div><div class="card-body" style="padding:14px 16px">
+    <div class="u-meta" style="margin-bottom:10px">Who has which Hub role and named access. Stored in the OS Settings list (row <code>TeamRoster</code>), not in the code. Roles change what people see; SharePoint permissions still protect the data. Changes apply when each person next opens the OS.</div>
+    <div style="overflow:auto"><div style="min-width:820px">${rows||'<div class="u-meta" style="padding:10px 0">No one on the roster yet. Import the starting roster or add people.</div>'}</div></div>
+    <div style="display:flex;gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap"><button class="btn" onclick="addRosterRow()">+ Add person</button><button class="btn" onclick="toggleRosterImport()">Import…</button><button class="btn btn-p" onclick="saveTeamRoster(this)">Save roster</button><span id="rosterMsg" class="form-msg"></span></div>
+    <div id="rosterImport" style="display:none;margin-top:12px"><textarea class="form-textarea" id="rosterImportText" rows="6" placeholder="Paste the roster JSON here"></textarea><div style="margin-top:6px"><button class="btn" onclick="importRoster()">Replace the list above with this</button></div></div>
+  </div></div>`;
+  el.querySelectorAll('[data-roster]').forEach(inp=>inp.addEventListener('change',()=>{
+    const i=+inp.dataset.roster,k=inp.dataset.k;
+    if(inp.type==='checkbox')_rosterDraft[i][k]=inp.checked;
+    else if(k==='emails')_rosterDraft[i][k]=inp.value.split(/[,;\s]+/).map(x=>x.trim().toLowerCase()).filter(Boolean);
+    else _rosterDraft[i][k]=inp.value;
+  }));
+}
+function addRosterRow(){_rosterDraft.push(normaliseRosterEntry({assignable:true}));renderTeamRosterSetup();}
+function removeRosterRow(i){_rosterDraft.splice(i,1);renderTeamRosterSetup();}
+function toggleRosterImport(){const b=document.getElementById('rosterImport');if(b)b.style.display=b.style.display==='none'?'':'none';}
+function importRoster(){
+  const msg=document.getElementById('rosterMsg');
+  try{
+    const rows=JSON.parse(document.getElementById('rosterImportText').value||'[]');
+    if(!Array.isArray(rows))throw new Error('Expected a list [ … ]');
+    _rosterDraft=rows.map(normaliseRosterEntry);renderTeamRosterSetup();
+    const m=document.getElementById('rosterMsg');if(m){m.textContent=`Imported ${_rosterDraft.length} people. Check them, then Save roster.`;m.className='form-msg ok';}
+  }catch(e){if(msg){msg.textContent='Could not read that: '+e.message;msg.className='form-msg err';}}
+}
+async function saveTeamRoster(btn){
+  if(!(isPreviewMode||currentRole==='admin'))return;
+  const msg=document.getElementById('rosterMsg');
+  const value=_rosterDraft.map(normaliseRosterEntry).filter(r=>r.name||r.emails.length);
+  if(isPreviewMode){applyTeamRoster(value);_rosterDraft=null;renderTeamRosterSetup();const m=document.getElementById('rosterMsg');if(m){m.textContent='Saved (preview only).';m.className='form-msg ok';}return;}
+  btn.disabled=true;
+  try{
+    const token=await getToken(true);
+    OS_SETTINGS_LIST_ID=OS_SETTINGS_LIST_ID||await resolveListIdByName(OS_SETTINGS_LIST_NAME,token);
+    if(!OS_SETTINGS_LIST_ID)throw new Error('Create the OS Settings list first (above).');
+    const fields={Title:'TeamRoster',Value:JSON.stringify(value),Notes:'Team roster: Hub roles and named access. Managed from Admin & Schema → Team roster.'};
+    const base=`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${OS_SETTINGS_LIST_ID}/items`;
+    const res=TEAM_ROSTER_ROW
+      ?await fetch(`${base}/${TEAM_ROSTER_ROW}/fields`,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(fields)})
+      :await fetch(base,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({fields})});
+    if(!res.ok)throw new Error('HTTP '+res.status+': '+(await res.text()).substring(0,200));
+    if(!TEAM_ROSTER_ROW)TEAM_ROSTER_ROW=(await res.json()).id;
+    TEAM_ROSTER_LOADED=true;applyTeamRoster(value);_rosterDraft=null;
+    renderTeamRosterSetup();
+    const m=document.getElementById('rosterMsg');if(m){m.textContent=`✓ Saved ${value.length} people. Everyone picks this up when they next open the OS.`;m.className='form-msg ok';}
   }catch(e){if(msg){msg.textContent='Could not save: '+e.message;msg.className='form-msg err';}}
   finally{btn.disabled=false;}
 }
@@ -18503,6 +18579,7 @@ async function addMissingSchemaChoices(listKey,name){
     renderStageCleanup();
     renderDesignRequestsSetup();
     renderOsSettingsSetup();
+    renderTeamRosterSetup();
     renderBookletCheckSetup();
   }catch(e){alert('Could not update choices: '+e.message);}
 }
@@ -18665,10 +18742,10 @@ function renderOperationsMap(){
         <div class="stat"><div class="stat-n">${critical.length}</div><div class="stat-l">Critical</div></div>
       </div>
       <div class="ops-grid" style="margin-bottom:12px">
-        ${owners.map(member=>`<div class="ops-person ${member.key==='kimberley'?'owner':''}">
+        ${owners.map(member=>`<div class="ops-person ${member.privateTasks?'owner':''}">
           <div class="ops-person-name">${member.name}</div><div class="ops-person-role">${member.role}</div>
           <div class="ops-perm"><span>●</span><span>${member.open} open item${member.open===1?'':'s'}${member.blocked?` · ${member.blocked} blocked`:''}</span></div>
-          <div class="ops-perm"><span>✓</span><span>${member.key==='kimberley'?'Full control, priorities, structure and deletion':member.key==='perrin'?'View shared work and update assigned operations/POS items':'View shared work and edit management items'}</span></div>
+          <div class="ops-perm"><span>✓</span><span>${member.privateTasks?'Full control, priorities, structure and deletion':member.hubRole==='ops'?'View shared work and update assigned operations/POS items':'View shared work and edit management items'}</span></div>
         </div>`).join('')}
       </div>
       <div class="g2">
@@ -19408,7 +19485,7 @@ function pickSubmitPath(path){
   if(path==='job'){
     const sel=document.getElementById('fJobAssign');
     sel.innerHTML='<option value="">Unassigned</option>';
-    (M365_USERS.length?M365_USERS:([{email:'kimberley@marlingroup.com.au',name:'Kim'},{email:'luca@marlingroup.com.au',name:'Luca (Design)'},{email:'perrin@marlingroup.com.au',name:'Perrin (Ops)'},{email:'didier.bertrand@marlingroup.com.au',name:'Didier (Web)'}])).forEach(u=>{
+    authorisedAssignableUsers().forEach(u=>{
       const opt=document.createElement('option');opt.value=u.email;opt.textContent=u.name;sel.appendChild(opt);
     });
     // Populate Marketing Campaign linkage from live EVENTS, most recent/upcoming first
