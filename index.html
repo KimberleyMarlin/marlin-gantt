@@ -2939,6 +2939,7 @@ function projectWorkspacesOn(){return featureOn('projectWorkspaces');}
 // {"everyone":false,"roles":[],"users":[]}. This controls what appears, not who may read data:
 // SharePoint permissions still protect the data itself.
 const FEATURES=[
+  {key:'photoRename',label:'Rename photos',description:'Photo Tagging: click a photo’s name to rename it, or pick photos and use "Rename" to name them all at once from a pattern such as WBC_Summer_{n}, with a preview first.'},
   {key:'monthlyPlan',label:'Monthly venue plan checklist',description:'Venue Monthly → "+ Monthly plan checklist": creates the seven monthly planning tasks (priorities, facts sign-off, deadlines, channel plan, phone test, reviews, results and lessons) for a venue and month.'},
   {key:'teamRoster',label:'Team roster',description:'Admin & Schema → Team roster: who has which Hub role, finance and mailing access, kept in SharePoint instead of the code. Only admins can save it.'},
   {key:'projectWorkspaces',label:'Project board',description:'Projects as tabs you flip through like workbook sheets, each with Item · Dependant on · Action · Assignee · Priority · Due Date.'},
@@ -7412,7 +7413,9 @@ function ptImageTile(item){
   return`<div class="card" id="pt-item-${item.id}" style="padding:8px;position:relative${picked?';outline:2px solid var(--accent)':''}">
     <label style="position:absolute;top:12px;left:12px;z-index:2;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:2px 6px;font-size:10px;display:flex;gap:4px;align-items:center;cursor:pointer"><input type="checkbox" style="margin:0" ${picked?'checked':''} onchange="ptPick('${item.id}',this.checked)">Pick</label>
     <a href="${link}" target="_blank" ${thumb||PT_THUMBS.has(item.id)?'':`data-thumb-for="${item.id}"`} style="display:block;aspect-ratio:1;background:var(--surface2) ${thumb||PT_THUMBS.get(item.id)?`url('${(thumb||PT_THUMBS.get(item.id)).replace(/'/g,"%27")}')`:''} center/cover;border-radius:var(--radius-sm);margin-bottom:6px"></a>
-    <div class="pt-name" style="font-size:11px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:4px" title="${escapeAttr(item.name)}">${escapeAttr(item.name)}</div>
+    ${featureOn('photoRename')
+      ?`<button type="button" class="pt-name" onclick="ptRenameOne('${item.id}')" style="display:block;width:100%;text-align:left;background:none;border:0;padding:0;font:inherit;font-size:11px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:4px;cursor:text" title="${escapeAttr(item.name)} (click to rename)">✎ ${escapeAttr(item.name)}</button>`
+      :`<div class="pt-name" style="font-size:11px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:4px" title="${escapeAttr(item.name)}">${escapeAttr(item.name)}</div>`}
     ${ptMode==='search'&&item.path?`<div style="font-size:10px;color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:4px" title="${escapeAttr(item.path)}">${escapeAttr(item.path.replace(/^Digital Media library\/?/,'')||'Library root')}</div>`:''}
     <div class="pt-tags" style="font-size:10px;color:${tags?'var(--text3)':'var(--gold)'};min-height:26px;margin-bottom:6px;line-height:1.3">${tags?escapeAttr(tags):'Not tagged yet'}</div>
     <div style="display:flex;gap:6px">
@@ -7576,11 +7579,7 @@ async function ptTagOne(itemId){
         const renameRes=await ptFetch(`${PT_DRIVE_BASE()}/items/${itemId}`,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({name:newName,'@microsoft.graph.conflictBehavior':'fail'})});
         if(renameRes.ok){
           const renamed=await renameRes.json();
-          inMemory.name=renamed.name;
-          const inFullIndex=ptFullIndex?.find(it=>it.id===itemId);
-          if(inFullIndex){inFullIndex.name=renamed.name;ptSaveIndexSoon();}
-          const nameEl=tile?.querySelector('.pt-name');
-          if(nameEl){nameEl.textContent=renamed.name;nameEl.title=renamed.name;}
+          ptApplyNameUpdate(itemId,renamed.name,renamed.webUrl);
         }else console.warn('Rename failed for',itemId,renameRes.status);
       }catch(renameError){console.warn('Rename failed for',itemId,renameError);}
     }
@@ -8011,10 +8010,124 @@ function ptRenderSelBar(){
     <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptCompareModels()">Compare Opus and Haiku</button>
     <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptBulkTags('add')">Add tags</button>
     <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptBulkTags('remove')">Remove tags</button>
+    ${featureOn('photoRename')?`<button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptBulkRename()">Rename</button>`:''}
     <button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptClearPicks()">Clear</button>
     <span id="ptSelMsg" style="font-size:11px;color:var(--text3)"></span>`
     :`<span style="font-size:12px;color:var(--text3)">Tick Pick on photos to copy their links or download them together.</span>${shown?`<button type="button" class="btn btn-s" style="font-size:11px;padding:4px 10px" onclick="ptPickAll()">Pick all ${shown} shown</button>`:''}`;
 }
+
+// ── Renaming by hand (feature switch 'photoRename'). Click a photo's name to rename it, or pick
+// photos and rename them together from a pattern. The extension is always kept, characters
+// SharePoint refuses are replaced, and a name already used in the folder is never overwritten
+// (SharePoint answers 409 and the photo is skipped). Automatic AI renaming stays a separate,
+// off-by-default tick box.
+function ptApplyNameUpdate(itemId,name,webUrl){
+  [ptCurrentItems.find(it=>it.id===itemId),ptFullIndex?.find(it=>it.id===itemId)].forEach(it=>{if(it){it.name=name;if(webUrl)it.webUrl=webUrl;}});
+  if(ptFullIndex)ptSaveIndexSoon();
+  if(ptSelected.has(itemId))ptSelected.set(itemId,{...ptSelected.get(itemId),name,webUrl:webUrl||ptSelected.get(itemId).webUrl});
+  const nameEl=document.getElementById('pt-item-'+itemId)?.querySelector('.pt-name');
+  if(nameEl){nameEl.textContent=(nameEl.tagName==='BUTTON'?'✎ ':'')+name;nameEl.title=name;}
+}
+function ptSplitExt(name){const m=String(name||'').match(/^(.*?)(\.[^.]+)?$/);return{base:m[1]||'',ext:(m[2]||'').toLowerCase()};}
+function ptCleanBase(text){
+  return String(text||'').replace(/\s*[\\/:*?"<>|#%~&{}]+\s*/g,'-').replace(/\s+/g,' ').replace(/-{2,}/g,'-').replace(/^[\s.\-]+|[\s.\-]+$/g,'').slice(0,120);
+}
+async function ptRenameItem(itemId,newBase){
+  const it=ptFindItem(itemId);if(!it)return{ok:false,error:'Photo not found'};
+  const {ext}=ptSplitExt(it.name);
+  const base=ptCleanBase(newBase);if(!base)return{ok:false,error:'Empty name'};
+  const name=base+ext;
+  if(name===it.name)return{ok:true,same:true};
+  const token=await getToken(true);
+  const res=await ptFetch(`${PT_DRIVE_BASE()}/items/${itemId}`,{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({name,'@microsoft.graph.conflictBehavior':'fail'})});
+  if(res.status===409)return{ok:false,error:`"${name}" is already used in that folder`};
+  if(!res.ok)return{ok:false,error:'HTTP '+res.status};
+  const renamed=await res.json();
+  ptApplyNameUpdate(itemId,renamed.name,renamed.webUrl);
+  return{ok:true};
+}
+function ptDialogShell(inner){
+  const wrap=document.createElement('div');
+  wrap.style.cssText='position:fixed;inset:0;background:rgba(20,20,20,.35);z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px';
+  wrap.innerHTML=`<div role="dialog" aria-modal="true" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:16px;width:min(560px,100%);max-height:85vh;overflow:auto">${inner}</div>`;
+  document.body.appendChild(wrap);
+  return wrap;
+}
+function ptRenameOne(itemId){
+  if(!featureOn('photoRename'))return;
+  const it=ptFindItem(itemId);if(!it)return;
+  const {base,ext}=ptSplitExt(it.name);
+  const wrap=ptDialogShell(`<div style="font-weight:700;font-size:14px;margin-bottom:10px">Rename photo</div>
+    <div style="display:flex;align-items:center;gap:6px"><input class="form-input" id="ptRnInput" value="${escapeAttr(base)}" style="flex:1" aria-label="New name"><span class="u-meta">${escapeAttr(ext)}</span></div>
+    <div class="u-meta" style="margin-top:6px">Links copied before renaming will stop working. Tags stay with the photo.</div>
+    <div id="ptRnMsg" class="form-msg"></div>
+    <div style="display:flex;gap:8px;margin-top:12px"><button class="btn btn-p" id="ptRnOk">Rename</button><button class="btn btn-s" id="ptRnCancel">Cancel</button></div>`);
+  const input=wrap.querySelector('#ptRnInput'),close=()=>wrap.remove();
+  input.focus();input.select();
+  const go=async()=>{
+    const ok=wrap.querySelector('#ptRnOk');ok.disabled=true;ok.textContent='Renaming…';
+    try{const r=await ptRenameItem(itemId,input.value);if(r.ok){close();return;}
+      wrap.querySelector('#ptRnMsg').textContent='Could not rename: '+r.error;wrap.querySelector('#ptRnMsg').className='form-msg err';}
+    catch(e){wrap.querySelector('#ptRnMsg').textContent='Could not rename: '+e.message;wrap.querySelector('#ptRnMsg').className='form-msg err';}
+    ok.disabled=false;ok.textContent='Rename';
+  };
+  wrap.querySelector('#ptRnOk').onclick=go;wrap.querySelector('#ptRnCancel').onclick=close;
+  input.onkeydown=e=>{if(e.key==='Enter')go();if(e.key==='Escape')close();};
+  wrap.onclick=e=>{if(e.target===wrap)close();};
+}
+// Pattern tokens: {n} running number, {name} current name, {tags} first three tags, {folder} folder name.
+function ptPatternNames(ids,pattern,start){
+  const width=String(start+ids.length-1).length<2?2:String(start+ids.length-1).length;
+  const out=ids.map((id,i)=>{
+    const it=ptFindItem(id)||{};const {base,ext}=ptSplitExt(it.name);
+    const tags=ptTagsOf(it).split(',').map(t=>t.trim()).filter(Boolean).slice(0,3).join('-');
+    const folder=String(it.path||'').split('/').filter(Boolean).pop()||'';
+    const nb=ptCleanBase(pattern.replace(/\{n\}/gi,String(start+i).padStart(width,'0')).replace(/\{name\}/gi,base).replace(/\{tags\}/gi,tags||'photo').replace(/\{folder\}/gi,folder));
+    return{id,old:it.name||'',base:nb,ext};
+  });
+  // Without {n}, identical results would collide: number the repeats.
+  const seen=new Map();
+  out.forEach(r=>{const k=(r.base+r.ext).toLowerCase();const c=(seen.get(k)||0)+1;seen.set(k,c);if(c>1)r.base=`${r.base}-${c}`;});
+  return out;
+}
+function ptBulkRename(){
+  if(!featureOn('photoRename'))return;
+  const ids=[...ptSelected.keys()];if(!ids.length)return;
+  const wrap=ptDialogShell(`<div style="font-weight:700;font-size:14px;margin-bottom:6px">Rename ${ids.length} photo${ids.length===1?'':'s'}</div>
+    <div class="u-meta" style="margin-bottom:10px">Type a pattern. <code>{n}</code> numbers the photos in the order you picked them, <code>{name}</code> keeps the current name, <code>{tags}</code> uses the first three tags, <code>{folder}</code> the folder name. The file type (.jpg, .png) is kept.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+      <div style="flex:1;min-width:220px"><label class="form-label" for="ptBrPattern">Pattern</label><input class="form-input" id="ptBrPattern" value="WBC_Summer_{n}"></div>
+      <div style="width:90px"><label class="form-label" for="ptBrStart">Start at</label><input class="form-input" id="ptBrStart" type="number" min="0" value="1"></div>
+    </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${['{n}','{name}','{tags}','{folder}'].map(t=>`<button type="button" class="btn btn-s" style="font-size:11px;padding:2px 8px" data-token="${t}">+ ${t}</button>`).join('')}</div>
+    <div style="margin-top:12px;font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase">Preview</div>
+    <div id="ptBrPreview" style="font-size:12px;margin-top:4px;max-height:260px;overflow:auto"></div>
+    <div class="u-meta" style="margin-top:8px">Links copied before renaming will stop working. A name already used in a folder is skipped, never overwritten.</div>
+    <div style="display:flex;gap:8px;margin-top:12px"><button class="btn btn-p" id="ptBrOk">Rename ${ids.length}</button><button class="btn btn-s" id="ptBrCancel">Cancel</button></div>`);
+  const pat=wrap.querySelector('#ptBrPattern'),st=wrap.querySelector('#ptBrStart'),close=()=>wrap.remove();
+  const plan=()=>ptPatternNames(ids,pat.value,Math.max(0,parseInt(st.value,10)||0));
+  const preview=()=>{
+    const rows=plan();
+    wrap.querySelector('#ptBrPreview').innerHTML=rows.slice(0,50).map(r=>`<div style="display:grid;grid-template-columns:1fr auto 1fr;gap:6px;padding:3px 0;border-bottom:1px solid var(--line)"><span style="color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeAttr(r.old)}">${escapeAttr(r.old)}</span><span aria-hidden="true">→</span><strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r.base?escapeAttr(r.base+r.ext):'<span style="color:var(--attention)">empty name</span>'}</strong></div>`).join('')+(rows.length>50?`<div class="u-meta">…and ${rows.length-50} more</div>`:'');
+    wrap.querySelector('#ptBrOk').disabled=rows.some(r=>!r.base);
+  };
+  pat.oninput=preview;st.oninput=preview;
+  wrap.querySelectorAll('[data-token]').forEach(b=>b.onclick=()=>{const t=b.dataset.token,pos=pat.selectionStart??pat.value.length;pat.value=pat.value.slice(0,pos)+t+pat.value.slice(pat.selectionEnd??pos);pat.focus();preview();});
+  wrap.querySelector('#ptBrCancel').onclick=close;wrap.onclick=e=>{if(e.target===wrap)close();};
+  wrap.querySelector('#ptBrOk').onclick=async()=>{
+    const rows=plan();const byId=new Map(rows.map(r=>[r.id,r]));
+    close();
+    const skipped=[];
+    await ptRunPool(rows.map(r=>r.id),async id=>{
+      let r;try{r=await ptRenameItem(id,byId.get(id).base);}catch(e){r={ok:false,error:e.message};}
+      if(!r.ok)skipped.push(`${byId.get(id).old}: ${r.error}`);
+      return r.ok;
+    },'Renamed');
+    if(skipped.length){const m=document.getElementById('ptSelMsg');if(m)m.textContent+=` · Skipped: ${skipped.slice(0,3).join('; ')}${skipped.length>3?` and ${skipped.length-3} more`:''}`;}
+  };
+  preview();pat.focus();pat.select();
+}
+
 // Bulk tagging of the picked photos: AI tags (overwrites), or add / remove words by hand.
 async function ptRunPool(ids,fn,label){
   const r=await ptRun(ids,fn,label),msg=document.getElementById('ptSelMsg');
