@@ -2939,6 +2939,7 @@ function projectWorkspacesOn(){return featureOn('projectWorkspaces');}
 // {"everyone":false,"roles":[],"users":[]}. This controls what appears, not who may read data:
 // SharePoint permissions still protect the data itself.
 const FEATURES=[
+  {key:'venuePriorities',label:'Monthly priorities on Venue Monthly',description:'Each venue card on Venue Monthly shows 3–4 trading priorities for the month. Anyone who can edit campaigns can set them; everyone else sees them read-only.'},
   {key:'photoRename',label:'Rename photos',description:'Photo Tagging: click a photo’s name to rename it, or pick photos and use "Rename" to name them all at once from a pattern such as WBC_Summer_{n}, with a preview first.'},
   {key:'monthlyPlan',label:'Monthly venue plan checklist',description:'Venue Monthly → "+ Monthly plan checklist": creates the seven monthly planning tasks (priorities, facts sign-off, deadlines, channel plan, phone test, reviews, results and lessons) for a venue and month.'},
   {key:'teamRoster',label:'Team roster',description:'Admin & Schema → Team roster: who has which Hub role, finance and mailing access, kept in SharePoint instead of the code. Only admins can save it.'},
@@ -6523,6 +6524,74 @@ function pickVmVenue(el){document.querySelectorAll('#vmVenueChips .chip').forEac
 const OWNED_VENUES=['The Left Bank','The Ravenswood','Whitfords Brewing Co','Hotel Darwin','Beerland Brewing'];
 const ALL_VENUES_VM=[...OWNED_VENUES,'Mustang Bar'];
 
+// ═══ Monthly trading priorities per venue (feature switch 'venuePriorities') ═══
+// Stored in the OS Settings list, one row per month: Title "VenuePriorities_YYYY-MM", Value JSON
+// {"Hotel Darwin":["Fill midweek dinners", …], …}. Saving re-reads the row first and changes only
+// the one venue, so two people editing different venues the same month don't overwrite each other.
+let VENUE_PRIORITIES={};      // 'YYYY-MM' -> {venue:[text]}
+let VENUE_PRIORITY_ROWS={};   // 'YYYY-MM' -> OS Settings item id
+const VENUE_PRIORITY_MAX=4;
+function vmMonthKey(y=vmYear,m=vmMonth){return`${y}-${String(m+1).padStart(2,'0')}`;}
+function venuePriorities(venue,key=vmMonthKey()){const list=VENUE_PRIORITIES[key]?.[venue];return Array.isArray(list)?list.filter(Boolean):[];}
+function venuePrioritiesBlock(venue){
+  const list=venuePriorities(venue),canEdit=canEditCampaigns();
+  const label=`<div style="font-size:11px;font-weight:800;color:var(--text3);text-transform:uppercase;letter-spacing:.04em">Priorities</div>`;
+  const editBtn=canEdit?`<button type="button" class="btn btn-s" style="font-size:10px;padding:2px 8px;margin-left:auto" onclick="editVenuePriorities('${escapeAttr(venue).replace(/'/g,"\\'")}')">${list.length?'Edit':'Set priorities'}</button>`:'';
+  return`<div style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius-sm)">
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:${list.length?'6px':'0'}">${label}${editBtn}</div>
+    ${list.length
+      ?`<ol style="margin:0;padding-left:18px;font-size:12px;line-height:1.5">${list.map(t=>`<li>${escapeAttr(t)}</li>`).join('')}</ol>`
+      :`<div class="u-meta-sm" style="margin-top:4px">None set for this month yet.</div>`}
+  </div>`;
+}
+function editVenuePriorities(venue){
+  if(!featureOn('venuePriorities')||!canEditCampaigns())return;
+  const key=vmMonthKey(),monthName=new Date(vmYear,vmMonth,1).toLocaleDateString('en-AU',{month:'long',year:'numeric'});
+  const prevKey=vmMonth===0?vmMonthKey(vmYear-1,11):vmMonthKey(vmYear,vmMonth-1);
+  const current=venuePriorities(venue,key),previous=venuePriorities(venue,prevKey);
+  const field=(i,val)=>`<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><span style="font-weight:700;width:14px">${i+1}</span><input class="form-input" data-prio="${i}" maxlength="140" value="${escapeAttr(val||'')}" placeholder="${['e.g. Fill Tuesday–Thursday dinner bookings','e.g. Launch the summer menu','e.g. Promote Christmas functions','e.g. Grow Loaded sign-ups'][i]}" style="flex:1" aria-label="Priority ${i+1}"></div>`;
+  const wrap=ptDialogShell(`<div style="font-weight:700;font-size:14px;margin-bottom:4px">Priorities · ${escapeAttr(venue)} · ${escapeAttr(monthName)}</div>
+    <div class="u-meta" style="margin-bottom:10px">3–4 things this venue needs from marketing this month, each with a clear purpose. Plan activities to serve them.</div>
+    <div id="prioFields">${Array.from({length:VENUE_PRIORITY_MAX},(_,i)=>field(i,current[i])).join('')}</div>
+    ${previous.length?`<button type="button" class="btn btn-s" id="prioCarry" style="font-size:11px;padding:3px 10px">Copy last month’s (${previous.length})</button>`:''}
+    <div id="prioMsg" class="form-msg"></div>
+    <div style="display:flex;gap:8px;margin-top:12px"><button class="btn btn-p" id="prioOk">Save</button><button class="btn btn-s" id="prioCancel">Cancel</button></div>`);
+  const close=()=>wrap.remove();
+  wrap.querySelector('#prioCancel').onclick=close;wrap.onclick=e=>{if(e.target===wrap)close();};
+  wrap.querySelector('#prioCarry')?.addEventListener('click',()=>{wrap.querySelectorAll('[data-prio]').forEach((inp,i)=>{inp.value=previous[i]||'';});});
+  wrap.querySelector('[data-prio]').focus();
+  wrap.querySelector('#prioOk').onclick=async()=>{
+    const list=[...wrap.querySelectorAll('[data-prio]')].map(i=>i.value.trim()).filter(Boolean);
+    const ok=wrap.querySelector('#prioOk'),msg=wrap.querySelector('#prioMsg');
+    ok.disabled=true;ok.textContent='Saving…';
+    try{await saveVenuePriorities(key,venue,list);close();renderVenueMonth();if(typeof showToast==='function')showToast(`Priorities saved for ${venue}`);}
+    catch(e){msg.textContent='Could not save: '+e.message;msg.className='form-msg err';ok.disabled=false;ok.textContent='Save';}
+  };
+}
+async function saveVenuePriorities(key,venue,list){
+  const apply=obj=>{const next={...(obj||{})};if(list.length)next[venue]=list;else delete next[venue];return next;};
+  if(isPreviewMode){VENUE_PRIORITIES[key]=apply(VENUE_PRIORITIES[key]);return;}
+  const token=await getToken(true);
+  OS_SETTINGS_LIST_ID=OS_SETTINGS_LIST_ID||await resolveListIdByName(OS_SETTINGS_LIST_NAME,token);
+  if(!OS_SETTINGS_LIST_ID)throw new Error('The OS Settings list does not exist yet. Kimberley can create it in Admin & Schema.');
+  const base=`https://graph.microsoft.com/v1.0/sites/${SP_SITE}/lists/${OS_SETTINGS_LIST_ID}/items`;
+  const json={Authorization:'Bearer '+token,'Content-Type':'application/json'};
+  let rowId=VENUE_PRIORITY_ROWS[key],latest=VENUE_PRIORITIES[key]||{};
+  if(rowId){
+    const r=await fetch(`${base}/${rowId}?expand=fields`,{headers:{Authorization:'Bearer '+token}});
+    if(r.ok){try{latest=JSON.parse((await r.json()).fields?.Value||'{}')||{};}catch(e){}}
+    else if(r.status===404)rowId='';
+  }
+  const value=apply(latest);
+  const fields={Title:'VenuePriorities_'+key,Value:JSON.stringify(value),Notes:'Monthly trading priorities per venue, set from Venue Monthly.'};
+  const res=rowId
+    ?await fetch(`${base}/${rowId}/fields`,{method:'PATCH',headers:json,body:JSON.stringify(fields)})
+    :await fetch(base,{method:'POST',headers:json,body:JSON.stringify({fields})});
+  if(!res.ok)throw new Error('HTTP '+res.status+': '+(await res.text()).substring(0,200));
+  if(!rowId)VENUE_PRIORITY_ROWS[key]=(await res.json()).id;
+  VENUE_PRIORITIES[key]=value;
+}
+
 // ═══ Monthly venue plan checklist (feature switch 'monthlyPlan') ═══
 // One set of planning tasks per venue per month, in Tasks & Job Tickets. Due dates are counted from
 // the month being planned: planning happens the week before it starts, results are recorded just
@@ -6530,7 +6599,7 @@ const ALL_VENUES_VM=[...OWNED_VENUES,'Mustang Bar'];
 // venue and month is spotted and those rows are unticked rather than duplicated.
 const MONTHLY_PLAN_TEMPLATE=[
   {title:'Agree 3–4 trading priorities and confirmed events',taskType:'General',assignKey:'marketing',priority:'High',due:(s,e)=>addDaysLocal(s,-7),
-    details:'What does the venue need this month (quiet midweek, functions, new menu, entertainment, accommodation)? Write down 3–4 priorities, each with a clear purpose. Everything planned below should serve one of them.'},
+    details:'What does the venue need this month (quiet midweek, functions, new menu, entertainment, accommodation)? Write down 3–4 priorities, each with a clear purpose, in the Priorities box on Venue Monthly. Everything planned below should serve one of them.'},
   {title:'Confirm offers, trading hours, booking details and approval owner',taskType:'Admin',assignKey:'ops',priority:'High',due:(s,e)=>addDaysLocal(s,-5),
     details:'One named person signs off anything that goes stale: hours, prices, booking and ticket links. A correct, clear post beats a beautiful one with a wrong link or time.'},
   {title:'Map artwork, copy and ticket-link deadlines',taskType:'General',assignKey:'marketing',priority:'Medium',due:(s,e)=>addDaysLocal(s,-4),
@@ -6687,6 +6756,8 @@ function renderVenueMonth(){
             <div class="u-meta-sm">loaded</div>
           </div>
         </div>
+
+        ${featureOn('venuePriorities')?venuePrioritiesBlock(v):''}
 
         ${ticketed.length?`<div style="margin-bottom:12px">
           <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text3);margin-bottom:3px">
@@ -18274,6 +18345,7 @@ async function loadFeatureSwitches(force){
     const next={},ids={};
     for(const r of rows){
       const t=String(r.fields?.Title||'');
+      if(t.startsWith('VenuePriorities_')){const m=t.slice(16);VENUE_PRIORITY_ROWS[m]=r.id;try{VENUE_PRIORITIES[m]=JSON.parse(r.fields?.Value||'{}')||{};}catch(e){VENUE_PRIORITIES[m]={};}continue;}
       if(t==='TeamRoster'){TEAM_ROSTER_ROW=r.id;TEAM_ROSTER_LOADED=true;try{applyTeamRoster(JSON.parse(r.fields?.Value||'[]'));}catch(e){console.warn('TeamRoster row is not valid JSON; roster left empty.',e);}continue;}
       if(!t.startsWith('Feature_'))continue;
       const key=t.slice(8);ids[key]=r.id;
